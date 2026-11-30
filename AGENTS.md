@@ -14,6 +14,7 @@ Reglas para cualquier agente (Claude Code, v0, Cursor) que trabaje en este repos
 - **Empresa:** Latencia Cero SpA.
 - **Modelo:** B2B, venta a locales gastronómicos. Hoy es un sistema para **un solo local** (sin multi-tenant).
 - **Planes:** por definir.
+- **Wibo (tótem de autoservicio):** es la entrada primaria de pedidos del cliente piloto (Pedro); SodaMaster es la secundaria y cobra efectivo, transferencia y tarjeta manual. Recibir los pedidos de Wibo por su API es lo primordial. Existe el método de pago `wibo` (sesión 27) y la especificación de la API pública de Wibo está en `docs/wibo/` (la API solo permite consultar pedidos y cambiarles el estado; no tiene webhook). Lo que Wibo todavía no ha entregado está en la sección 7 del `ROADMAP.md`; el plan es el Bloque W del mismo archivo; el diseño de lo que se sabe, en `ARQUITECTURA.md` («Integraciones externas»).
 - **Repositorio:** `rockebrioqlo/v0-soda-master-v2-app`. Se trabaja **solo con la cuenta GitHub rockebrioqlo**. El repo local tiene un credential helper propio; no cambiar la cuenta activa global de `gh`. Para comandos `gh` usar `GH_TOKEN=$(gh auth token -u rockebrioqlo)`.
 - El repo está enlazado a v0: v0 puede hacer commits directos a `main`, y cada merge a `main` despliega en Vercel. Revisar `git pull` antes de empezar.
 
@@ -42,7 +43,11 @@ Reglas para cualquier agente (Claude Code, v0, Cursor) que trabaje en este repos
 - **Protocolo de Dos Fases:** diagnóstico en solo lectura; ejecución solo con confirmación del usuario.
 - **No hacer `git push` automático.** Solo el usuario lo autoriza, después de probar en local.
 - **Verificar la compilación** (`pnpm build`) antes de dar algo por terminado.
+- **Registrar el contexto al recibirlo, sin que te lo pidan.** Cada chat parte sin memoria del anterior; si un dato no queda escrito en el proyecto, se pierde. Cuando el usuario entregue información (documentación de un tercero, respuestas de Pedro o de Wibo, una decisión, un archivo), en la misma sesión: (1) cópiala a una carpeta del proyecto si es un archivo (por ejemplo `docs/wibo/`); (2) anótala en TODOS los documentos de control a los que afecta: `ROADMAP.md` (decisión, sesiones afectadas y, si falta algo, la sección «Insumos por entregar»), `ESTADO_MODULOS.md`, `ARQUITECTURA.md`, `CHAT_LOG.md` y, si cambia el contexto del proyecto, este archivo y `README.md`; (3) separa lo verificado de lo supuesto, y lo que el usuario no ha entregado se da por no tenido (no preguntes «si ya lo tienes»). No esperes a que el usuario te lo pida ni a que lo repita.
 - **Probar con más de un caso** antes de declarar listo un módulo.
+- **Leer primero los archivos de control al empezar cada sesión:** `AGENTS.md`, `ROADMAP.md` (la sección de la tarea y la 7, «Insumos por entregar»), `ESTADO_MODULOS.md`, `ARQUITECTURA.md`, las últimas entradas de `CHAT_LOG.md`, `README.md` y las carpetas `docs/*` que apliquen. Reportar el estado real del árbol (`git fetch` y `git status`); si hay documentación sin commit, decirlo y no mezclarla con el commit de la tarea.
+- **Lo no entregado no se tiene:** va en la sección 7 del `ROADMAP.md` hasta que llegue; no se supone ni se pregunta «si ya lo tienes».
+- **Decisiones del usuario (push, siguiente paso):** ofrecer todas las alternativas como botones, no una sola, y dar siempre el porqué de la recomendación; no quitar una opción por cuenta propia.
 - **No borrar archivos** ni reescribir módulos completos sin avisar y sin confirmación.
 - **Nunca salir de la carpeta del proyecto** (ni para leer, ni para escribir, ni para guardar memoria). Si hace falta, preguntar antes.
 - **Nunca imprimir secretos** (`DATABASE_URL`, tokens) en el chat, en `CHAT_LOG.md` ni en commits.
@@ -94,7 +99,7 @@ Las pruebas de integración viven en `scripts/pruebas/` y hablan con un servidor
 
 ## Cierre de sesión
 
-Al terminar una sesión: deja el commit local, actualiza CHAT_LOG.md, ESTADO_MODULOS.md y ROADMAP.md, entrega el reporte final y detente. No generes el prompt de la sesión siguiente hasta que el usuario revise, depure y lo pida explícitamente.
+Al terminar una sesión: deja el commit local, actualiza CHAT_LOG.md, ESTADO_MODULOS.md y ROADMAP.md, entrega el reporte final y detente. No generes el prompt de la sesión siguiente hasta que el usuario revise, depure y lo pida explícitamente. Actualiza también ARQUITECTURA.md, AGENTS.md y README.md cuando la sesión cambie la estructura o el contexto del proyecto. Cuando el usuario pida el prompt de la siguiente sesión, ese prompt empieza con «Lee primero» y la lista de documentos, describe el estado real del árbol y, después de él, lista los insumos de la sección 7 que siguen sin entregarse y cómo afectan a esa sesión y a las siguientes.
 
 ## Documentos de control
 

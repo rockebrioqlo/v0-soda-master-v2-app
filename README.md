@@ -22,6 +22,8 @@ POS para sodas y restaurantes, de Latencia Cero SpA. Une en una sola aplicación
 
 No hay portal de clientes ni panel superadmin (el sistema es para un solo local).
 
+**Integración con Wibo (en planificación):** el cliente piloto vende con el tótem de Wibo, que es la entrada primaria de pedidos; SodaMaster es la secundaria. Hoy solo existe el método de pago `wibo` (registro de lo cobrado en el tótem, sin mover la caja); la integración de pedidos por la API de Wibo no está construida y espera respuestas de Wibo. Ver `docs/wibo/`, el Bloque W y la sección 7 del [ROADMAP.md](ROADMAP.md) y «Integraciones externas» en [ARQUITECTURA.md](ARQUITECTURA.md).
+
 ### Permisos por rol
 
 | Módulo | Admin | Cajero | Mesero | Cocina | Bar |
@@ -102,6 +104,7 @@ Una regla por fila, con las más específicas primero. Conviene probarlas antes 
 - [ARQUITECTURA.md](ARQUITECTURA.md): estructura y decisiones técnicas
 - [CHAT_LOG.md](CHAT_LOG.md): bitácora de sesiones
 - [ESTADO_DESARROLLO.md](ESTADO_DESARROLLO.md): documento histórico con la lista detallada de bugs
+- [docs/wibo/](docs/wibo/): especificación de la API pública de Wibo y las preguntas enviadas a Wibo
 
 ## v0
 

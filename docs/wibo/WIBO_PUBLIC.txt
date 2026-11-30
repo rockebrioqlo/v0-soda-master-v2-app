@@ -1,0 +1,1303 @@
+WIBO PUBLIC API (2.2.2)
+Download OpenAPI specification:Download
+
+Open api for third party integrations
+
+v1
+Get Organizations
+Authorizations:
+HTTPBearer
+Responses
+200
+Successful Response
+
+
+get
+/v1/organizations
+Response samples
+200
+Content type
+application/json
+
+Copy
+null
+Get Stores
+Authorizations:
+HTTPBearer
+query Parameters
+organization_id
+required
+string (Organization Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Get Store
+Authorizations:
+HTTPBearer
+path Parameters
+store_id
+required
+string (Store Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores/{store_id}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Store Enabled
+Authorizations:
+HTTPBearer
+path Parameters
+store_id
+required
+string (Store Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores/{store_id}/enable
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Store Closed
+Authorizations:
+HTTPBearer
+path Parameters
+store_id
+required
+string (Store Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores/{store_id}/close
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Get Categories
+Authorizations:
+HTTPBearer
+path Parameters
+store_id
+required
+string (Store Id)
+query Parameters
+limit	
+integer (Limit) [ 0 .. 500 ]
+Default: 100
+offset	
+integer (Offset) >= 0
+Default: 0
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores/{store_id}/categories
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Create Category
+Authorizations:
+HTTPBearer
+path Parameters
+store_id
+required
+string (Store Id)
+Request Body schema: application/json
+required
+title
+required
+string (Title)
+description	
+string (Description)
+order	
+integer (Order)
+Default: 0
+is_enabled	
+boolean (Is Enabled)
+Default: true
+show_totem	
+boolean (Show Totem)
+Default: true
+image_url	
+string (Image Url)
+code	
+string (Code)
+translates	
+object (Translates)
+Default: {"en":{"title":"","description":""}}
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+post
+/v1/stores/{store_id}/categories
+Request samples
+Payload
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"title": "string",
+"description": "string",
+"order": 0,
+"is_enabled": true,
+"show_totem": true,
+"image_url": "string",
+"code": "string",
+"translates": {
+"en": {}
+}
+}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Get Category
+Authorizations:
+HTTPBearer
+path Parameters
+category_id
+required
+string (Category Id)
+store_id
+required
+string (Store Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores/{store_id}/categories/{category_id}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Delete Category
+Authorizations:
+HTTPBearer
+path Parameters
+category_id
+required
+string (Category Id)
+store_id
+required
+string (Store Id)
+Responses
+204
+Successful Response
+
+422
+Validation Error
+
+
+delete
+/v1/stores/{store_id}/categories/{category_id}
+Response samples
+422
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"detail": [
+{}
+]
+}
+Update Category
+Authorizations:
+HTTPBearer
+path Parameters
+category_id
+required
+string (Category Id)
+store_id
+required
+string (Store Id)
+Request Body schema: application/json
+required
+title	
+string (Title)
+description	
+string (Description)
+order	
+integer (Order)
+is_enabled	
+boolean (Is Enabled)
+show_totem	
+boolean (Show Totem)
+image_url	
+string (Image Url)
+code	
+string (Code)
+translates	
+object (LanguageTranslations)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+patch
+/v1/stores/{store_id}/categories/{category_id}
+Request samples
+Payload
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"title": "string",
+"description": "string",
+"order": 0,
+"is_enabled": true,
+"show_totem": true,
+"image_url": "string",
+"code": "string",
+"translates": {
+"en": {}
+}
+}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Get Products
+Authorizations:
+HTTPBearer
+path Parameters
+store_id
+required
+string (Store Id)
+query Parameters
+limit	
+integer (Limit) [ 0 .. 500 ]
+Default: 100
+offset	
+integer (Offset) >= 0
+Default: 0
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores/{store_id}/products
+Response samples
+200422
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"data": [ ]
+}
+Create Product
+Authorizations:
+HTTPBearer
+path Parameters
+store_id
+required
+string (Store Id)
+Request Body schema: application/json
+required
+price	
+number (Price)
+Default: 0
+Precio del producto
+
+title
+required
+string (Title)
+Título del producto
+
+description	
+string (Description)
+Descripción del producto
+
+order	
+integer (Order)
+Default: 0
+Orden de visualización
+
+is_enabled
+required
+boolean (Is Enabled)
+Indica si el producto está activo
+
+is_upselling	
+boolean (Is Upselling)
+Default: false
+Producto de upselling
+
+use_advanced_modifier	
+boolean (Use Advanced Modifier)
+Default: false
+Habilita el modo avanzado de modificadores (nested modifiers)
+
+is_combo	
+boolean (Is Combo)
+Default: false
+Indica si el producto es un Combo/Meal Deal
+
+code	
+string (Code)
+Código único (auto-generado si no se provee)
+
+extra_codes	
+Array of strings (Extra Codes)
+Default: []
+Códigos adicionales del producto
+
+category_id	
+string (Category Id)
+ID de la categoría
+
+image_url	
+Array of strings (Image Url)
+Default: []
+URLs de imágenes
+
+modifiers	
+Array of objects (Modifiers)
+Default: []
+Modificadores con soporte para nested modifiers vía child_modifier
+
+stock	
+object (Stock)
+Configuración de stock
+
+translates	
+object (Translates)
+Traducciones
+
+recipe	
+Array of objects (Recipe)
+Default: []
+Receta del producto: lista de supplies y cantidades. PATCH con [] borra la receta.
+
+is_exempt	
+boolean (Is Exempt)
+Default: false
+Producto exento de impuestos
+
+tax_rate_override	
+number (Tax Rate Override) [ 0 .. 1 ]
+Tasa custom del producto que reemplaza la tasa del país (ej. 0.37 para alcohol con ILA)
+
+preparation_station	
+string (Preparation Station)
+Lugar de preparación: kitchen | bar | null (Sin asignar). PATCH con null lo limpia.
+
+Responses
+201
+Successful Response
+
+422
+Validation Error
+
+
+post
+/v1/stores/{store_id}/products
+Request samples
+Payload
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"price": 0,
+"title": "Hamburguesa Completa",
+"description": "string",
+"order": 0,
+"is_enabled": true,
+"is_upselling": false,
+"use_advanced_modifier": false,
+"is_combo": false,
+"code": "string",
+"extra_codes": [ ],
+"category_id": "string",
+"image_url": [ ],
+"modifiers": [ ],
+"stock": {
+"is_enabled": false,
+"count": 0
+},
+"translates": {
+"en": {}
+},
+"recipe": [ ],
+"is_exempt": false,
+"tax_rate_override": 1,
+"preparation_station": "string"
+}
+Response samples
+201422
+Content type
+application/json
+
+Copy
+null
+Get Product
+Authorizations:
+HTTPBearer
+path Parameters
+product_id
+required
+string (Product Id)
+store_id
+required
+string (Store Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores/{store_id}/products/{product_id}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Delete Product
+Authorizations:
+HTTPBearer
+path Parameters
+product_id
+required
+string (Product Id)
+store_id
+required
+string (Store Id)
+Responses
+204
+Successful Response
+
+422
+Validation Error
+
+
+delete
+/v1/stores/{store_id}/products/{product_id}
+Response samples
+422
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"detail": [
+{}
+]
+}
+Patch Product
+Authorizations:
+HTTPBearer
+path Parameters
+product_id
+required
+string (Product Id)
+store_id
+required
+string (Store Id)
+Request Body schema: application/json
+required
+price	
+number (Price)
+title	
+string (Title)
+description	
+string (Description)
+order	
+integer (Order)
+is_enabled	
+boolean (Is Enabled)
+is_upselling	
+boolean (Is Upselling)
+use_advanced_modifier	
+boolean (Use Advanced Modifier)
+is_combo	
+boolean (Is Combo)
+code	
+string (Code)
+category_id	
+string (Category Id)
+image_url	
+Array of strings (Image Url)
+modifiers	
+Array of objects (Modifiers)
+stock	
+object (StockDataProduct)
+Información de stock del producto.
+
+translates	
+object (LanguageTranslations)
+Traducciones por idioma.
+
+recipe	
+Array of objects (Recipe)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+patch
+/v1/stores/{store_id}/products/{product_id}
+Request samples
+Payload
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"price": 0,
+"title": "string",
+"description": "string",
+"order": 0,
+"is_enabled": true,
+"is_upselling": true,
+"use_advanced_modifier": true,
+"is_combo": true,
+"code": "string",
+"category_id": "string",
+"image_url": [
+"string"
+],
+"modifiers": [
+{}
+],
+"stock": {
+"is_enabled": false,
+"count": 0
+},
+"translates": {
+"en": {}
+},
+"recipe": [
+{}
+]
+}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Get Product Attributes
+Authorizations:
+HTTPBearer
+path Parameters
+product_id
+required
+string (Product Id)
+store_id
+required
+string (Store Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores/{store_id}/products/{product_id}/attributes
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Create Product Attribute
+Authorizations:
+HTTPBearer
+path Parameters
+product_id
+required
+string (Product Id)
+store_id
+required
+string (Store Id)
+Request Body schema: application/json
+required
+title
+required
+string (Title)
+Título del modificador
+
+type	
+any (ModifierOptionSelectorTypes)
+Default: "single"
+Enum: "single" "multiple"
+Tipo de selector: single (radio) o multiple (checkbox)
+
+with_price	
+boolean (With Price)
+Default: false
+Indica si las opciones tienen precios variables
+
+min	
+integer (Min) >= 0
+Default: 0
+Cantidad mínima de opciones a seleccionar
+
+max	
+integer (Max) >= 1
+Default: 1
+Cantidad máxima de opciones a seleccionar
+
+is_deleted	
+boolean (Is Deleted)
+Default: false
+Soft delete del modificador
+
+is_enabled	
+boolean (Is Enabled)
+Default: true
+Indica si el modificador está activo
+
+is_required	
+boolean (Is Required)
+Default: false
+Indica si es obligatorio seleccionar
+
+options
+required
+Array of objects (Options)
+Lista de opciones del modificador (soporta nested via child_modifier)
+
+code	
+string (Code)
+Código único del modificador (auto-generado si no se provee)
+
+translates	
+object (Translates)
+Traducciones del modificador
+
+select_same_option	
+boolean (Select Same Option)
+Default: false
+Permite seleccionar la misma opción múltiples veces
+
+source_product_type	
+integer (Source Product Type)
+Default: 3
+Tipo original del producto en Deliverect: 3=Modifier Group, 4=Bundle
+
+Responses
+201
+Successful Response
+
+422
+Validation Error
+
+
+post
+/v1/stores/{store_id}/products/{product_id}/attributes
+Request samples
+Payload
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"title": "Tipo de Carne",
+"type": "single",
+"with_price": false,
+"min": 0,
+"max": 1,
+"is_deleted": false,
+"is_enabled": true,
+"is_required": false,
+"options": [
+{}
+],
+"code": "string",
+"translates": {
+"en": {}
+},
+"select_same_option": false,
+"source_product_type": 3
+}
+Response samples
+201422
+Content type
+application/json
+
+Copy
+null
+Retrieve Product Attribute
+Authorizations:
+HTTPBearer
+path Parameters
+attribute_id
+required
+string (Attribute Id)
+product_id
+required
+string (Product Id)
+store_id
+required
+string (Store Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/stores/{store_id}/products/{product_id}/attributes/{attribute_id}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Update Product Attribute
+Authorizations:
+HTTPBearer
+path Parameters
+attribute_id
+required
+string (Attribute Id)
+product_id
+required
+string (Product Id)
+store_id
+required
+string (Store Id)
+Request Body schema: application/json
+required
+title
+required
+string (Title)
+Título del modificador
+
+type	
+any (ModifierOptionSelectorTypes)
+Default: "single"
+Enum: "single" "multiple"
+Tipo de selector: single (radio) o multiple (checkbox)
+
+with_price	
+boolean (With Price)
+Default: false
+Indica si las opciones tienen precios variables
+
+min	
+integer (Min) >= 0
+Default: 0
+Cantidad mínima de opciones a seleccionar
+
+max	
+integer (Max) >= 1
+Default: 1
+Cantidad máxima de opciones a seleccionar
+
+is_deleted	
+boolean (Is Deleted)
+Default: false
+Soft delete del modificador
+
+is_enabled	
+boolean (Is Enabled)
+Default: true
+Indica si el modificador está activo
+
+is_required	
+boolean (Is Required)
+Default: false
+Indica si es obligatorio seleccionar
+
+options
+required
+Array of objects (Options)
+Lista de opciones del modificador (soporta nested via child_modifier)
+
+code	
+string (Code)
+Código único del modificador (auto-generado si no se provee)
+
+translates	
+object (Translates)
+Traducciones del modificador
+
+select_same_option	
+boolean (Select Same Option)
+Default: false
+Permite seleccionar la misma opción múltiples veces
+
+source_product_type	
+integer (Source Product Type)
+Default: 3
+Tipo original del producto en Deliverect: 3=Modifier Group, 4=Bundle
+
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+put
+/v1/stores/{store_id}/products/{product_id}/attributes/{attribute_id}
+Request samples
+Payload
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"title": "Tipo de Carne",
+"type": "single",
+"with_price": false,
+"min": 0,
+"max": 1,
+"is_deleted": false,
+"is_enabled": true,
+"is_required": false,
+"options": [
+{}
+],
+"code": "string",
+"translates": {
+"en": {}
+},
+"select_same_option": false,
+"source_product_type": 3
+}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Delete Product Attribute
+Authorizations:
+HTTPBearer
+path Parameters
+attribute_id
+required
+string (Attribute Id)
+product_id
+required
+string (Product Id)
+store_id
+required
+string (Store Id)
+Responses
+204
+Successful Response
+
+422
+Validation Error
+
+
+delete
+/v1/stores/{store_id}/products/{product_id}/attributes/{attribute_id}
+Response samples
+422
+Content type
+application/json
+
+Copy
+Expand allCollapse all
+{
+"detail": [
+{}
+]
+}
+Get Orders
+Authorizations:
+HTTPBearer
+query Parameters
+store_id	
+string (Store Id) [ 10 .. 36 ] characters
+date_init	
+string <date> (Date Init)
+Example: date_init=2026-11-26
+date_end	
+string <date> (Date End)
+Example: date_end=2026-11-26
+status	
+any (OrderStatus)
+Enum: "1" "2" "2.5" "3" "4" "-6" "-8"
+An enumeration.
+
+limit	
+integer (Limit) [ 0 .. 500 ]
+Default: 100
+offset	
+integer (Offset) >= 0
+Default: 0
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/orders
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Get Order
+Authorizations:
+HTTPBearer
+path Parameters
+order_id
+required
+string (Order Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/orders/{order_id}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Update Preparing Order
+Authorizations:
+HTTPBearer
+path Parameters
+order_id
+required
+string (Order Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+patch
+/v1/orders/{order_id}/preparing
+Response samples
+200422
+Content type
+application/json
+
+Copy
+{
+"message": "string"
+}
+Update Done Order
+Authorizations:
+HTTPBearer
+path Parameters
+order_id
+required
+string (Order Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+patch
+/v1/orders/{order_id}/done
+Response samples
+200422
+Content type
+application/json
+
+Copy
+{
+"message": "string"
+}
+Update Delivered Order
+Authorizations:
+HTTPBearer
+path Parameters
+order_id
+required
+string (Order Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+patch
+/v1/orders/{order_id}/delivered
+Response samples
+200422
+Content type
+application/json
+
+Copy
+{
+"message": "string"
+}
+Commercial Token Sign In
+Authorizations:
+HTTPBearer
+Request Body schema: application/json
+required
+token
+required
+string (Token)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+post
+/v1/consumers/auth
+Request samples
+Payload
+Content type
+application/json
+
+Copy
+{
+"token": "string"
+}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Create Cart
+Authorizations:
+HTTPBearer
+Request Body schema: application/json
+required
+code
+required
+string (Code)
+totem_id
+required
+string (Totem Id)
+store_id
+required
+string (Store Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+post
+/v1/cart
+Request samples
+Payload
+Content type
+application/json
+
+Copy
+{
+"code": "string",
+"totem_id": "string",
+"store_id": "string"
+}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Get Order Cart
+Authorizations:
+HTTPBearer
+path Parameters
+cart_id
+required
+string (Cart Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+get
+/v1/cart/{cart_id}/order
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Delete Order Cart
+Authorizations:
+HTTPBearer
+path Parameters
+cart_id
+required
+string (Cart Id)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+delete
+/v1/cart/{cart_id}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+null
+Delete Product To Cart
+Authorizations:
+HTTPBearer
+path Parameters
+cart_id
+required
+string (Cart Id)
+item_index
+required
+integer (Item Index)
+Responses
+200
+Successful Response
+
+422
+Validation Error
+
+
+delete
+/v1/cart/{cart_id}/product/{item_index}
+Response samples
+200422
+Content type
+application/json
+
+Copy
+nul

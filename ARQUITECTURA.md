@@ -212,6 +212,16 @@ Desde la sesión 3 la sesión vive en el servidor:
 - **Correcciones de esquema que salieron de las pruebas** (`ensureRecetasTables`, idempotentes): `movimientos_inventario.producto_id` pasa a admitir NULL (la tabla del seed lo declaraba NOT NULL y por eso el `crearCompra` anterior fallaba en su último paso, con la compra y el stock ya escritos) y `movimientos_inventario.cantidad` pasa de INTEGER a `NUMERIC(12,3)` (una cantidad con decimales se redondeaba y la devolución, que lee ese registro, devolvía de menos).
 - **Rutas** (`lib/inventario-http.ts`, esquemas `.strict()`): `POST /api/compras` (admin, usuario de la sesión, `factor` opcional por ítem), `POST /api/ingredientes` (admin; `stock_actual` solo como stock inicial), `PATCH /api/ingredientes/[id]` (admin) y `POST /api/ingredientes/[id]/ajuste` (admin). Errores con código vía `respuestaDeError`.
 
+## Integraciones externas
+
+### Wibo, tótem de autoservicio (documentado el 30-11-2026; **nada construido**, el diseño es de W1)
+
+- **Fuente:** `docs/wibo/openapi.json` (especificación OpenAPI 2.2.2 de la API pública de Wibo) y `docs/wibo/WIBO_PUBLIC.txt` (copia impresa, cortada en el último endpoint). Las preguntas enviadas a Wibo sin responder están en `docs/wibo/PREGUNTAS_A_WIBO.md` y en la sección 7 del `ROADMAP.md`.
+- **Lo que la API permite (verificado leyendo la especificación):** autenticación `Bearer`; pedidos de solo lectura (`GET /v1/orders` con `store_id`, `date_init` y `date_end` sin hora, `status`, `limit` hasta 500 y `offset`; `GET /v1/orders/{id}`) y cambio de estado (`PATCH /v1/orders/{id}/preparing`, `/done` y `/delivered`); organizaciones y tiendas (`enable`, `close`); categorías; productos con `code`, `extra_codes`, receta, stock, modificadores anidados hasta 3 niveles y `preparation_station`; carritos (`POST /v1/cart` con `code`, `totem_id` y `store_id`) y `POST /v1/consumers/auth`.
+- **Lo que la especificación no dice:** el contenido de un pedido (las respuestas no tienen esquema), el significado de los estados `1`, `2`, `2.5`, `3`, `4`, `-6` y `-8`, cómo se obtiene el token, los límites de peticiones, pagos y reembolsos. Webhooks: no los hay en la especificación. Sin esto no se puede escribir el mapeo de un pedido de Wibo a una orden de SodaMaster.
+- **Lo que SodaMaster ya tiene para recibirlos:** el método de pago `wibo` (`lib/metodos-pago.ts`, sesión 27: sin dinero en caja, con referencia, solo admin y cajero, en `auditoria_admin` y separado en los reportes), `POST /api/ordenes/enviar` (orden, ítems y stock en una transacción), el KDS con la etiqueta PAGADA y el descuento de stock por receta. Toda la API actual usa la cookie de sesión por PIN: **no existe** autenticación de servidor a servidor.
+- **Dirección probable del diseño (hipótesis, se decide en W1):** como la API solo permite consultar pedidos, SodaMaster los traería con una consulta periódica y los deduplicaría por el id del pedido de Wibo, y devolvería a Wibo los estados de la cocina con los `PATCH`. La consulta automática choca con Vercel Hobby: según recuerdo, sus tareas programadas corren una vez al día como máximo (verificar en la documentación de Vercel antes de diseñar).
+
 ## Storage
 
 No hay almacenamiento de archivos ni imágenes subidas. `public/` contiene solo recursos estáticos.
