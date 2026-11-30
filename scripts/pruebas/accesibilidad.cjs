@@ -79,10 +79,12 @@ exports.correr = async function correr() {
   check('login-form.tsx: el error del ingreso se anuncia con role="alert"', /role="alert"/.test(login))
   const layoutApp = leer('components', 'main-layout.tsx')
   check('main-layout.tsx: el banner offline se anuncia (role="status")', (layoutApp.match(/role="status"/g) || []).length >= 1)
+  // Sesión 28 (W6): el método, el efectivo y el vuelto viven en el panel compartido por Pagos y el POS.
   const pagos = leer('components', 'pagos-page.tsx')
-  const iVuelto = pagos.indexOf('Vuelto')
-  const iFalta = pagos.indexOf('Falta')
-  check('pagos-page.tsx: "Vuelto" y "Falta" en una región role="status"', (pagos.match(/role="status"/g) || []).length >= 1 && iVuelto > -1 && iFalta > -1)
+  const panelMetodo = leer('components', 'cobro', 'panel-metodo-pago.tsx')
+  const iVuelto = panelMetodo.indexOf('Vuelto')
+  const iFalta = panelMetodo.indexOf('Falta')
+  check('panel-metodo-pago.tsx (usado por Pagos y el POS): "Vuelto" y "Falta" en una región role="status"', /PanelMetodoPago/.test(pagos) && (panelMetodo.match(/role="status"/g) || []).length >= 1 && iVuelto > -1 && iFalta > -1)
 
   console.log('\n[accesibilidad] 4: tarjetas y filas son botones reales')
   for (const f of ['mesas-page.tsx', 'pos-page.tsx', 'pagos-page.tsx']) {
@@ -105,7 +107,7 @@ exports.correr = async function correr() {
   check('ui/sheet.tsx: SheetTitle y SheetDescription exportados (nombre accesible del cajón)', /SheetTitle/.test(sheet) && /SheetDescription/.test(sheet))
 
   console.log('\n[accesibilidad] 6: estados con aria-pressed y aria-current')
-  check('pagos-page.tsx: el método de pago usa aria-pressed', /aria-pressed=\{metodoPago ===/.test(pagos))
+  check('panel-metodo-pago.tsx (usado por Pagos y el POS): el método de pago usa aria-pressed', /PanelMetodoPago/.test(pagos) && /aria-pressed=\{metodo === m\}/.test(panelMetodo))
   check('app/menu/page.tsx: las categorías usan aria-pressed', /aria-pressed=/.test(leer('app', 'menu', 'page.tsx')))
   check('main-layout.tsx: la navegación usa aria-current', /aria-current=\{active \? 'page' : undefined\}/.test(layoutApp))
   check('bottom-nav.tsx: la barra y el cajón usan aria-current', (bottom.match(/aria-current=/g) || []).length >= 2)

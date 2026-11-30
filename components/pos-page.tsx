@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useApp } from '@/lib/app-context'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -26,7 +26,7 @@ import {
 import { cn } from '@/lib/utils'
 import { formatCurrency, generateId, getEstadoComandaColor, getEstadoComandaLabel } from '@/lib/helpers'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
-import { Plus, Minus, Trash2, Send, Printer, Percent, ChefHat, Wine, Star, ArrowLeft, Beer, GlassWater, ShoppingCart, X, Receipt, Check, Pencil } from 'lucide-react'
+import { Plus, Minus, Trash2, Send, Printer, Percent, ChefHat, Wine, Star, ArrowLeft, Beer, GlassWater, ShoppingCart, X, Receipt, Check, Pencil, Wallet } from 'lucide-react'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import { showToast } from '@/components/toast'
@@ -38,6 +38,8 @@ import {
   salsasDisponibles as salsasFallback,
 } from '@/lib/initial-data'
 import { PrintPreviewDialog } from '@/components/print-preview-dialog'
+import { DialogoEnviarCobrar, type ResultadoEnviarCobrar } from '@/components/cobro/dialogo-enviar-cobrar'
+import { puedeCobrarEnPantalla } from '@/lib/cobro-cliente'
 import { CATEGORIAS_BAR } from '@/lib/estaciones'
 import {
   comandaToTicketItems,
@@ -143,6 +145,9 @@ export function POSPage() {
   // Discount dialog
   const [showComandaDrawer, setShowComandaDrawer] = useState(false)
   const [showDescuentoDialog, setShowDescuentoDialog] = useState(false)
+  // Sesión 28 (W6): botón «Enviar y Cobrar». Solo lo ven los roles que pueden cobrar (el servidor lo vuelve a comprobar).
+  const [showEnviarCobrar, setShowEnviarCobrar] = useState(false)
+  const copiasDiferidasRef = useRef<{ cocina: TicketData | null; bar: TicketData | null } | null>(null)
   const [descuentoTipo, setDescuentoTipo] = useState<TipoDescuento>('porcentaje')
   const [descuentoValor, setDescuentoValor] = useState('')
   const [descuentoMotivo, setDescuentoMotivo] = useState('')
@@ -700,10 +705,13 @@ export function POSPage() {
   const isPersistedId = (id: string) => UUID_RE.test(id)
 
   // ─── Send to kitchen ──────────────────────────────────
-  const handleEnviarCocina = async () => {
+  // Sesión 28 (W6): devuelve la comanda ya guardada (o la actual si no había nada nuevo que enviar) y `null` si no se
+  // envió; «Enviar y Cobrar» lo usa para seguir con el cobro. `diferirCopias` guarda el aviso de copias para cocina y bar
+  // hasta que se cierre el diálogo de cobro (así no se apilan dos diálogos).
+  const handleEnviarCocina = async (opciones?: { diferirCopias?: boolean }): Promise<Comanda | null> => {
     if (!currentComanda || currentComanda.items.length === 0) {
       showToast('Agrega items a la comanda primero', 'error')
-      return
+      return null
     }
     // Cajero sin permiso vigente: cortamos antes de pegarle al server.
     // El server igualmente rechazará (cinturón + tiradores) pero acá el
@@ -713,7 +721,7 @@ export function POSPage() {
         'No tienes permiso para abrir mesas. Pídele al admin un permiso temporal (o un rol adicional de mesero permanente).',
         'error',
       )
-      return
+      return null
     }
 
     try {
@@ -727,7 +735,7 @@ export function POSPage() {
         : currentComanda.items
       if (itemsPendientesDeEnviar.length === 0) {
         showToast('Comanda ya estaba enviada', 'success')
-        return
+        return currentComanda
       }
 
       const { orden: ordenGuardada, items: itemsGuardados } = await enviarComandaApi({
@@ -815,20 +823,43 @@ export function POSPage() {
             soloPendientes: false,
           })
           if (cocina || bar) {
-            setKitchenIntentCocina(cocina)
-            setKitchenIntentBar(bar)
-            const prefCocina = leerPreferenciaImpresion(LS_COCINA_KEY)
-            const prefBar = leerPreferenciaImpresion(LS_BAR_KEY)
-            setIntentImprimirCocina(!!cocina && prefCocina)
-            setIntentImprimirBar(!!bar && prefBar)
-            setShowKitchenIntentDialog(true)
+            if (opciones?.diferirCopias) copiasDiferidasRef.current = { cocina, bar }
+            else abrirAvisoCopias(cocina, bar)
           }
         }
+        return updatedComanda
       }
+      return null
     } catch (error) {
       console.error('Error sending to kitchen:', error)
       showToast(mensajeAccionable(error, 'Error al enviar a cocina'), 'error')
+      return null
     }
+  }
+
+  const abrirAvisoCopias = (cocina: TicketData | null, bar: TicketData | null) => {
+    setKitchenIntentCocina(cocina)
+    setKitchenIntentBar(bar)
+    const prefCocina = leerPreferenciaImpresion(LS_COCINA_KEY)
+    const prefBar = leerPreferenciaImpresion(LS_BAR_KEY)
+    setIntentImprimirCocina(!!cocina && prefCocina)
+    setIntentImprimirBar(!!bar && prefBar)
+    setShowKitchenIntentDialog(true)
+  }
+
+  // Sesión 28 (W6): rol efectivo (principal o adicionales) que puede cobrar. El servidor lo vuelve a comprobar en `POST /api/pagos`.
+  const puedeCobrar = puedeCobrarEnPantalla(usuarioActual?.rol, usuarioActual?.roles_adicionales)
+
+  const handleCerrarEnviarCobrar = (r: ResultadoEnviarCobrar) => {
+    setShowEnviarCobrar(false)
+    if (r.resultado === 'pendiente') {
+      showToast('La comanda quedó enviada a cocina y el cobro sigue pendiente en Pagos.', 'info')
+    }
+    const copias = copiasDiferidasRef.current
+    copiasDiferidasRef.current = null
+    if (copias) abrirAvisoCopias(copias.cocina, copias.bar)
+    // Cobrada por completo: la comanda ya no es de esta mesa; se vuelve a la lista (la mesa sigue ocupada hasta liberarla).
+    if (r.resultado === 'cobrado' && r.ordenCerrada) handleChangeMesa()
   }
 
   // ─── Delivery (entregar items listos) ─────────────────
@@ -1503,7 +1534,7 @@ export function POSPage() {
             <div className="mt-2 grid grid-cols-2 gap-2">
               <Button
                 className="bg-amber-500 text-zinc-900 hover:bg-amber-400 font-semibold"
-                onClick={handleEnviarCocina}
+                onClick={() => handleEnviarCocina()}
                 disabled={
                   !currentComanda ||
                   currentComanda.items.length === 0 ||
@@ -1521,6 +1552,18 @@ export function POSPage() {
                 Ir a Pago
               </Button>
             </div>
+            {puedeCobrar && (
+              <div className="mt-2">
+                <Button
+                  variant="outline"
+                  className="w-full border-amber-500/60 font-semibold text-amber-400 hover:bg-amber-500/10"
+                  onClick={() => setShowEnviarCobrar(true)}
+                  disabled={!currentComanda || currentComanda.items.length === 0}
+                >
+                  <Wallet className="mr-2 h-4 w-4" /> Enviar y Cobrar
+                </Button>
+              </div>
+            )}
           </div>
         </aside>
       </div>
@@ -1779,6 +1822,21 @@ export function POSPage() {
                   Ir a Pago
                 </Button>
               </div>
+              {puedeCobrar && (
+                <div className="mt-2">
+                  <Button
+                    variant="outline"
+                    className="min-h-[48px] w-full border-amber-500/60 font-semibold text-amber-400 hover:bg-amber-500/10"
+                    onClick={() => {
+                      setShowComandaDrawer(false)
+                      setShowEnviarCobrar(true)
+                    }}
+                    disabled={!currentComanda || currentComanda.items.length === 0}
+                  >
+                    <Wallet className="mr-2 h-4 w-4" /> Enviar y Cobrar
+                  </Button>
+                </div>
+              )}
             </div>
         </SheetContent>
       </Sheet>
@@ -2119,6 +2177,17 @@ export function POSPage() {
       </Dialog>
 
       {/* ── Discount dialog ── */}
+      {/* Sesión 28 (W6): Enviar y Cobrar. Se monta al abrir, así su estado (método, referencia, efectivo) nace limpio en cada mesa. */}
+      {showEnviarCobrar && currentComanda && (
+        <DialogoEnviarCobrar
+          comanda={currentComanda}
+          pausado={showDescuentoDialog}
+          onEnviar={() => handleEnviarCocina({ diferirCopias: true })}
+          onAplicarDescuento={handleOpenDescuento}
+          onCerrar={handleCerrarEnviarCobrar}
+        />
+      )}
+
       <Dialog open={showDescuentoDialog} onOpenChange={setShowDescuentoDialog}>
         <DialogContent aria-describedby={undefined} className="border-border bg-card">
           <DialogHeader>

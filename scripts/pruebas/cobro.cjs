@@ -324,4 +324,8 @@ exports.correr = async function (ctx) {
   // Sesión 27 (W2): transferencia, tarjeta manual y pagado con Wibo.
   await require('./metodos-pago.cjs').correr(ctx)
   await L.limpiarMesas(ctx)
+
+  // Sesión 28 (W6): botón «Enviar y Cobrar» del POS (envío + cobro, recuperación, híbrida y carreras).
+  await require('./enviar-cobrar.cjs').correr(ctx)
+  await L.limpiarMesas(ctx)
 }
