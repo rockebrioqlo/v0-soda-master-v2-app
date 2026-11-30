@@ -235,6 +235,10 @@ export function CajaPage() {
 
   const handleCerrar = async () => {
     if (!usuarioActual || !caja) return
+    if (contadoInput === '') {
+      showToast('Escribe el efectivo contado (0 si la caja está vacía)', 'error')
+      return
+    }
     const contado = parseMonto(contadoInput)
     if (contado < 0) {
       showToast('Monto contado inválido', 'error')
@@ -612,6 +616,9 @@ export function CajaPage() {
                 placeholder={formatCurrency(totalEsperado).replace('$', '')}
                 className="text-right text-lg font-semibold"
               />
+              {contadoInput === '' && (
+                <p className="mt-1 text-xs text-amber-400" role="status">Escribe el monto contado para cerrar.</p>
+              )}
               {contadoInput && (
                 <p className="mt-1 text-xs">
                   Diferencia:{' '}
@@ -643,7 +650,7 @@ export function CajaPage() {
             <Button variant="outline" onClick={() => setCerrarOpen(false)}>
               Cancelar
             </Button>
-            <Button onClick={handleCerrar} className="bg-rose-600 text-white hover:bg-rose-500">
+            <Button onClick={handleCerrar} disabled={contadoInput === ''} className="bg-rose-600 text-white hover:bg-rose-500">
               Cerrar caja
             </Button>
           </DialogFooter>

@@ -718,6 +718,11 @@ async function ensureOrdenesAtomicasSchema(): Promise<void> {
   _ordenesAtomicasReady = true
 }
 
+/** Nombre de una opción de receta para compararlo (F68): recortado, sin espacios repetidos, en minúsculas. */
+function normalizarNombreOpcion(s: string): string {
+  return s.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
 type LineaReceta = {
   ingredienteId: string
   cantidad: number
@@ -767,7 +772,7 @@ async function leerDefProductos(ids: string[]): Promise<Map<string, DefProducto>
       rendimiento: Number(l.rendimiento_pct) > 0 ? Number(l.rendimiento_pct) : 100,
       opcional: l.opcional === true,
       extra: l.extra === true,
-      nombre: String(l.nombre_display || l.ingrediente_nombre || '').trim().toLowerCase(),
+      nombre: normalizarNombreOpcion(String(l.nombre_display || l.ingrediente_nombre || '')),
     })
   }
   return mapa
@@ -791,7 +796,7 @@ function necesidadItem(
     ingredientes.set(id, redondear3((ingredientes.get(id) || 0) + q))
   }
   if (def.modo === 'receta' || def.modo === 'producto_y_receta') {
-    const modsNorm = mods.map((m) => m.trim().toLowerCase())
+    const modsNorm = mods.map(normalizarNombreOpcion)
     for (const l of def.lineas) {
       // Rendimiento (sesión 11): la receta pide cantidad ya procesada; del stock
       // sale lo crudo. Multiplicar por 100 antes de dividir evita errores de
@@ -801,7 +806,8 @@ function necesidadItem(
         const sel = extras.find((e) => e.ingrediente_id.toLowerCase() === l.ingredienteId.toLowerCase())
         if (sel) sumar(l.ingredienteId, lineQty * sel.cantidad)
       } else if (l.opcional) {
-        if (l.nombre && modsNorm.some((m) => m === l.nombre || m.includes(l.nombre) || l.nombre.includes(m))) {
+        // F68: igualdad exacta normalizada (antes por subcadena: "Queso Cheddar" descontaba "Cheddar").
+        if (l.nombre && modsNorm.some((m) => m === l.nombre)) {
           sumar(l.ingredienteId, lineQty)
         }
       } else {
@@ -3626,7 +3632,10 @@ export const db = {
     const O = id
     const origenes = [...ORIGENES_VALIDOS.cancelado]
     const consultas: any[] = [
-      sql`SELECT id FROM soda_master.ordenes WHERE id = ${O}::uuid FOR UPDATE`,
+      // F73: lee la orden bloqueada (estado, total, mesa, ítems) para la auditoría; se pierde al borrar.
+      sql`SELECT estado, total::float AS total, mesa_id::text AS mesa_id,
+                 (SELECT COUNT(*)::int FROM soda_master.items_orden WHERE orden_id = ${O}::uuid) AS items
+          FROM soda_master.ordenes WHERE id = ${O}::uuid FOR UPDATE`,
       sql`SELECT soda_master.assert_cobro(
             (SELECT COUNT(*) FROM soda_master.ordenes WHERE id = ${O}::uuid) = 1,
             'ORDEN_NO_ENCONTRADA')`,
@@ -3657,8 +3666,10 @@ export const db = {
       sql`DELETE FROM soda_master.descuentos WHERE orden_id = ${O}::uuid`,
       sql`DELETE FROM soda_master.ordenes WHERE id = ${O}::uuid`,
     )
+    let previa: any = null
     try {
-      await sql.transaction(consultas)
+      const res = (await sql.transaction(consultas)) as any[][]
+      previa = res[0]?.[0] ?? null
     } catch (err) {
       traducirErrorTx(err)
     }
@@ -3670,6 +3681,9 @@ export const db = {
         accion: 'eliminar_orden',
         entidad: 'orden',
         entidad_id: id,
+        detalles: previa
+          ? { estado: previa.estado, total: Number(previa.total), mesa_id: previa.mesa_id, items: Number(previa.items) }
+          : undefined,
       }).catch((e) => console.error('[auditoria] eliminar_orden:', e))
     }
     return { success: true }
@@ -7987,7 +8001,12 @@ export const db = {
       WHERE id = ${input.caja_id}::uuid AND estado = 'abierta'
       RETURNING *
     `) as any[]
-    if (!rows[0]) throw new Error('No se pudo cerrar la caja (posible cierre concurrente)')
+    if (!rows[0]) {
+      // Perdió la carrera con otro cierre: mismo 409 que el cierre en serie.
+      const err: any = new Error('La caja ya está cerrada')
+      err.code = 'CAJA_YA_CERRADA'
+      throw err
+    }
     await sql`
       INSERT INTO soda_master.movimientos_caja
         (caja_id, tipo, monto, usuario_id, usuario_nombre, descripcion)

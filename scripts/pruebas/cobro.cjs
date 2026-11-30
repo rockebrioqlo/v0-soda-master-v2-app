@@ -316,5 +316,8 @@ exports.correr = async function (ctx) {
     const cierre = await api(carlos, 'POST', '/api/caja/cerrar', { caja_id: cajaId, efectivo_contado: 50000 + efectivoNeto, notas: ctx.marca })
     check('cierre con el efectivo exacto: esperado = fondo + efectivo − vuelto y diferencia 0', cierre.status === 200 && Number(cierre.json.diferencia) === 0 && Number(cierre.json.esperado) === 50000 + efectivoNeto, cierre.json)
   }
+
+  // Sesión W3 (F69): monto obligatorio, 0 válido, 403, 409 y carrera del cierre.
+  if (sinCaja) await require('./caja-cierre.cjs').correr(ctx)
   await L.limpiarMesas(ctx)
 }

@@ -186,6 +186,47 @@ exports.correr = async function (ctx) {
   }
   check('enviar ítems vs borrar la orden: sin huérfanos ni stock a medias', malo2 === 0, malo2)
 
+  // Sesión W3 (F68): un modificador descuenta solo la línea de su mismo nombre (antes por subcadena).
+  console.log('\n[stock] modificadores con nombres contenidos (F68)')
+  {
+    const mk = async (nombre) => {
+      const r = await api(admin, 'POST', '/api/ingredientes', { nombre: `${ctx.marca} ${nombre}`, stock_actual: 20, unidad_medida: 'unidad', costo_unitario: 100 })
+      if (r.status !== 201) throw new Error(`no se pudo crear el ingrediente (${r.status})`)
+      return r.json.id
+    }
+    const ids = {}
+    for (const n of ['Queso', 'Queso Cheddar', 'Cebolla', 'Cebolla Caramelizada']) ids[n] = await mk(`f68 ${n}`)
+    const baseId = await mk('f68 base')
+    const lista = await api(admin, 'GET', '/api/productos')
+    const prodF68 = await api(admin, 'POST', '/api/productos', { nombre: `${ctx.marca} f68`, categoria: (lista.json.find((p) => p.id === f.pR) || {}).categoria, precio: 1000, descripcion: ctx.marca })
+    const pid = prodF68.json.id
+    await api(admin, 'POST', '/api/recetas', {
+      producto_id: pid, nombre: ctx.marca, modo_stock: 'receta',
+      ingredientes: [
+        { ingrediente_id: baseId, cantidad: 1 },
+        ...['Queso', 'Queso Cheddar', 'Cebolla', 'Cebolla Caramelizada'].map((n) => ({ ingrediente_id: ids[n], cantidad: 1, opcional: true, nombre_display: n })),
+      ],
+    })
+    const stockDe = async () => {
+      const r = await db`SELECT id::text AS id, stock_actual::float AS s FROM soda_master.ingredientes WHERE id = ANY(${[baseId, ...Object.values(ids)]}::uuid[])`
+      const g = (id) => r.find((x) => x.id === id).s
+      return { base: g(baseId), q: g(ids['Queso']), qc: g(ids['Queso Cheddar']), c: g(ids['Cebolla']), cc: g(ids['Cebolla Caramelizada']) }
+    }
+    const o1 = await enviar(maria, { mesa_id: mesa[2], items: [it(pid, 1, { modificadores: ['Queso Cheddar'] })] })
+    check('"Queso Cheddar" descuenta solo "Queso Cheddar" (no "Queso")', o1.status === 200 && eq(await stockDe(), { base: 19, q: 20, qc: 19, c: 20, cc: 20 }), await stockDe())
+    const o1b = await enviar(maria, { orden_id: o1.json.orden.id, items: [it(pid, 1, { modificadores: ['Queso'] })] })
+    check('"Queso" descuenta solo "Queso" (no "Queso Cheddar")', o1b.status === 200 && eq(await stockDe(), { base: 18, q: 19, qc: 19, c: 20, cc: 20 }), await stockDe())
+    const o1c = await enviar(maria, { orden_id: o1.json.orden.id, items: [it(pid, 1, { modificadores: ['  cebolla   caramelizada '] })] })
+    check('"Cebolla Caramelizada" (con espacios y mayúsculas distintas) descuenta solo esa, no "Cebolla"', o1c.status === 200 && eq(await stockDe(), { base: 17, q: 19, qc: 19, c: 20, cc: 19 }), await stockDe())
+    const o1d = await enviar(maria, { orden_id: o1.json.orden.id, items: [it(pid, 1, { modificadores: ['Cebolla', 'Queso Cheddar'] })] })
+    check('dos modificadores elegidos descuentan los dos y ninguno más', o1d.status === 200 && eq(await stockDe(), { base: 16, q: 19, qc: 18, c: 19, cc: 19 }), await stockDe())
+    const o1e = await enviar(maria, { orden_id: o1.json.orden.id, items: [it(pid, 1, { modificadores: ['Cheddar'] })] })
+    check('un nombre que solo es parte de otro ("Cheddar") no descuenta nada opcional', o1e.status === 200 && eq(await stockDe(), { base: 15, q: 19, qc: 18, c: 19, cc: 19 }), await stockDe())
+    const bd = await api(maria, 'DELETE', '/api/ordenes', { id: o1.json.orden.id })
+    check('borrar la orden devuelve exactamente lo descontado', bd.status === 200 && eq(await stockDe(), { base: 20, q: 20, qc: 20, c: 20, cc: 20 }), await stockDe())
+    await L.limpiarMesas(ctx, [2])
+  }
+
   // Sesión 14b (F19): el registro de stock se reparte cuando una línea se corta por un cobro parcial.
   await require('./registro-corte.cjs').cortes(ctx)
 

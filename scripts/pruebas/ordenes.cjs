@@ -107,6 +107,17 @@ exports.correr = async function (ctx) {
   await api(ezio, 'PATCH', '/api/items-orden', { id: rc2.json.items[0].id, estado_item: 'en_preparacion' })
   check('DELETE con cocina ya preparando: mesero 409, admin 200', (await api(maria, 'DELETE', '/api/ordenes', { id: rc2.json.orden.id })).status === 409 && (await api(admin, 'DELETE', '/api/ordenes', { id: rc2.json.orden.id })).status === 200)
   check('DELETE: cocina 403, sin sesión 401, id inválido 400, inexistente 404', (await api(ezio, 'DELETE', '/api/ordenes', { id: rb.json.orden.id })).status === 403 && (await api(null, 'DELETE', '/api/ordenes', { id: rb.json.orden.id })).status === 401 && (await api(admin, 'DELETE', '/api/ordenes', { id: 'hola' })).status === 400 && (await api(admin, 'DELETE', '/api/ordenes', { id: L.UUID_FALSO })).status === 404)
+  // Sesión W3 (F73): el borrado del admin deja en la auditoría qué se borró (estado, total, mesa, ítems), sin datos personales.
+  const rd = await enviar(maria, { mesa_id: mesa[6], items: [it(f.pP, 2), it(f.pR, 1)] })
+  const antes = (await db`SELECT estado, total::float AS total, mesa_id::text AS mesa_id FROM soda_master.ordenes WHERE id = ${rd.json.orden.id}::uuid`)[0]
+  const delAud = await api(admin, 'DELETE', '/api/ordenes', { id: rd.json.orden.id })
+  const aud = await db`SELECT detalles FROM soda_master.auditoria_admin WHERE accion = 'eliminar_orden' AND entidad_id = ${rd.json.orden.id}`
+  const det = aud[0] && aud[0].detalles
+  check('F73: eliminar_orden deja una entrada con {estado, total, mesa_id, items}', delAud.status === 200 && aud.length === 1 && !!det && det.estado === antes.estado && Number(det.total) === antes.total && det.mesa_id === antes.mesa_id && det.items === 2 && Object.keys(det).length === 4, det)
+  const rd2 = await enviar(admin, { mesa_id: mesa[6], items: [it(f.pP)] })
+  await api(maria, 'DELETE', '/api/ordenes', { id: L.UUID_FALSO })
+  check('F73: un borrado fallido (404) no deja entrada de auditoría', (await db`SELECT count(*)::int AS n FROM soda_master.auditoria_admin WHERE accion = 'eliminar_orden' AND entidad_id = ${L.UUID_FALSO}`)[0].n === 0 && (await api(admin, 'DELETE', '/api/ordenes', { id: L.UUID_FALSO })).status === 404)
+  await api(admin, 'DELETE', '/api/ordenes', { id: rd2.json.orden.id })
   await L.limpiarMesas(ctx)
 
   console.log('\n[ordenes] B1: apertura de mesa')
