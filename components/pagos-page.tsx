@@ -35,10 +35,19 @@ import {
   FileText,
   Printer,
   AlertTriangle,
+  ArrowLeftRight,
+  Smartphone,
 } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
 import { showToast } from '@/components/toast'
 import { MetodoPago } from '@/lib/types'
+import {
+  METODOS_COBRO_PANTALLA,
+  METODOS_PAGO_PERDIDA,
+  etiquetaMetodo,
+  referenciaPagoValida,
+  MENSAJE_REFERENCIA_PAGO,
+} from '@/lib/metodos-pago'
 import { calcularCobro, repartirCuotas, type ConfigCobro } from '@/lib/cobro'
 import { PrintPreviewDialog } from '@/components/print-preview-dialog'
 import {
@@ -83,6 +92,8 @@ export function PagosPage() {
   const [propinaValor, setPropinaValor] = useState('10')
   const [dividirCuenta, setDividirCuenta] = useState(false)
   const [efectivoRecibido, setEfectivoRecibido] = useState('')
+  // Sesión 27 (W2): n° de operación (transferencia), de voucher (tarjeta manual) o de retiro de Wibo.
+  const [referenciaPago, setReferenciaPago] = useState('')
   const [creandoPersona, setCreandoPersona] = useState(false)
   // Operaciones en curso sobre las cuentas (agregar/quitar persona,
   // guardar asignaciones). Se usa para deshabilitar botones y evitar
@@ -313,7 +324,8 @@ export function PagosPage() {
     descuentoDado: descuentoDadoOrden,
     descuento: descuentoOrdenCobro,
     config: configCobro,
-    propina: propinaInput,
+    // Pagado con Wibo no lleva propina (el dinero no entra a SodaMaster).
+    propina: metodoPago === 'wibo' ? null : propinaInput,
   })
   const subtotal = calculo.subtotal
   const descuentoMonto = calculo.descuento
@@ -929,6 +941,14 @@ export function PagosPage() {
       showToast('No hay items seleccionados para cobrar', 'error')
       return
     }
+    if (metodoPago === 'wibo' && !referenciaPago.trim()) {
+      showToast('Pagado con Wibo: indica la referencia o el número de retiro de Wibo', 'error')
+      return
+    }
+    if (referenciaPago.trim() && metodoPago !== 'efectivo' && metodoPago !== 'tarjeta' && !referenciaPagoValida(referenciaPago.trim())) {
+      showToast(MENSAJE_REFERENCIA_PAGO, 'error')
+      return
+    }
 
     if (
       metodoPago === 'efectivo' &&
@@ -958,6 +978,9 @@ export function PagosPage() {
         efectivo_recibido:
           metodoPago === 'efectivo' && efectivoRecibidoNum > 0 ? efectivoRecibidoNum : null,
       }
+      if (metodoPago === 'transferencia' || metodoPago === 'tarjeta_manual' || metodoPago === 'wibo') {
+        payload.referencia = referenciaPago.trim() || null
+      }
       if (modoPago === 'parcial') {
         payload.item_orden_ids = Array.from(itemsSeleccionados)
         if (pendingPartialPay && pendingPartialPay.length > 0) {
@@ -972,6 +995,7 @@ export function PagosPage() {
       dispatch({ type: 'ADD_PAGO', payload: nuevoPago })
       // C9: cobro hecho; el efectivo recibido ya no aplica (evita el "Vuelto" residual con total $0)
       setEfectivoRecibido('')
+      setReferenciaPago('')
       if (ticketSnapshot) setBoletaSnapshot(ticketSnapshot)
 
       // El servidor marca los items cobrados como pagados y, si ya no quedan
@@ -1356,7 +1380,7 @@ export function PagosPage() {
                               {mesaNombre}
                             </p>
                             <p className="text-xs text-muted-foreground">
-                              {formatDate(pago.fecha)} • {pago.metodo}
+                              {formatDate(pago.fecha)} • {etiquetaMetodo(pago.metodo)}
                             </p>
                           </div>
                           <p className="font-bold text-green-500">{formatCurrency(pago.monto)}</p>
@@ -1454,8 +1478,11 @@ export function PagosPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="efectivo">Efectivo</SelectItem>
-                      <SelectItem value="tarjeta">Tarjeta</SelectItem>
+                      {METODOS_PAGO_PERDIDA.filter((m) => m !== 'tarjeta').map((m) => (
+                        <SelectItem key={m} value={m}>
+                          {etiquetaMetodo(m)}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>
@@ -1953,31 +1980,51 @@ export function PagosPage() {
               </CardHeader>
               <CardContent>
                 <div className="grid grid-cols-2 gap-3">
-                  <Button
-                    variant={metodoPago === 'efectivo' ? 'default' : 'outline'}
-                    aria-pressed={metodoPago === 'efectivo'}
-                    onClick={() => setMetodoPago('efectivo')}
-                    className={cn(
-                      'flex h-20 flex-col gap-2',
-                      metodoPago === 'efectivo' && 'bg-amber-500 text-zinc-900'
-                    )}
-                  >
-                    <DollarSign className="h-6 w-6" />
-                    Efectivo
-                  </Button>
-                  <Button
-                    variant={metodoPago === 'tarjeta' ? 'default' : 'outline'}
-                    aria-pressed={metodoPago === 'tarjeta'}
-                    onClick={() => setMetodoPago('tarjeta')}
-                    className={cn(
-                      'flex h-20 flex-col gap-2',
-                      metodoPago === 'tarjeta' && 'bg-amber-500 text-zinc-900'
-                    )}
-                  >
-                    <CreditCard className="h-6 w-6" />
-                    Tarjeta
-                  </Button>
+                  {METODOS_COBRO_PANTALLA.map((m) => {
+                    const Icono =
+                      m === 'efectivo' ? DollarSign : m === 'transferencia' ? ArrowLeftRight : m === 'wibo' ? Smartphone : CreditCard
+                    return (
+                      <Button
+                        key={m}
+                        variant={metodoPago === m ? 'default' : 'outline'}
+                        aria-pressed={metodoPago === m}
+                        onClick={() => setMetodoPago(m)}
+                        className={cn('flex h-20 flex-col gap-2', metodoPago === m && 'bg-amber-500 text-zinc-900')}
+                      >
+                        <Icono className="h-6 w-6" />
+                        {m === 'wibo' ? 'Pagado con Wibo' : etiquetaMetodo(m)}
+                      </Button>
+                    )
+                  })}
                 </div>
+
+                {(metodoPago === 'transferencia' || metodoPago === 'tarjeta_manual' || metodoPago === 'wibo') && (
+                  <div className="mt-4 space-y-2">
+                    <label htmlFor="pagos-referencia" className="mb-1 block text-sm text-muted-foreground">
+                      {metodoPago === 'wibo'
+                        ? 'Referencia o número de retiro de Wibo (obligatorio)'
+                        : metodoPago === 'transferencia'
+                          ? 'N.º de operación (opcional)'
+                          : 'N.º de voucher (opcional)'}
+                    </label>
+                    <Input
+                      id="pagos-referencia"
+                      type="text"
+                      maxLength={40}
+                      autoComplete="off"
+                      value={referenciaPago}
+                      onChange={(e) => setReferenciaPago(e.target.value.replace(/\s/g, ''))}
+                      placeholder={metodoPago === 'wibo' ? 'Ej.: W-1234' : 'Ej.: 458712'}
+                      className="bg-muted"
+                    />
+                    {metodoPago === 'wibo' && (
+                      <p className="text-xs text-muted-foreground" role="note">
+                        SodaMaster no recibe este dinero: no entra a la caja ni lleva propina, y queda en el registro
+                        de auditoría.
+                      </p>
+                    )}
+                  </div>
+                )}
 
                 {metodoPago === 'efectivo' && (
                   <div className="mt-4 space-y-3">
@@ -2097,7 +2144,12 @@ export function PagosPage() {
                 // efectivo con monto menor — eso es perro muerto parcial,
                 // no un pago). El vuelto se calcula automáticamente.
                 (metodoPago === 'efectivo' &&
-                  efectivoRecibidoNum < Math.ceil(totalAPagar))
+                  efectivoRecibidoNum < Math.ceil(totalAPagar)) ||
+                // W2: Pagado con Wibo exige la referencia; las demás, si la escriben, debe ser válida.
+                (metodoPago === 'wibo' && !referenciaPagoValida(referenciaPago.trim())) ||
+                ((metodoPago === 'transferencia' || metodoPago === 'tarjeta_manual') &&
+                  referenciaPago.trim() !== '' &&
+                  !referenciaPagoValida(referenciaPago.trim()))
               }
             >
               <Check className="mr-2 h-6 w-6" />
@@ -2204,7 +2256,7 @@ export function PagosPage() {
                 <div className="my-4 border-t border-dashed border-border" />
                 {boletaSnapshot.metodo_pago && (
                   <p className="text-center text-muted-foreground">
-                    Método: {String(boletaSnapshot.metodo_pago).toUpperCase()}
+                    Método: {etiquetaMetodo(String(boletaSnapshot.metodo_pago)).toUpperCase()}
                   </p>
                 )}
                 {boletaSnapshot.dividido_en && boletaSnapshot.dividido_en > 1 && boletaSnapshot.monto_por_persona && (

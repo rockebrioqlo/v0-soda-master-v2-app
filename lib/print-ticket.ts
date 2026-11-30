@@ -21,6 +21,7 @@
 import type { Comanda, ItemComanda, EstadoItem, Producto } from './types'
 import { formatCurrency } from './helpers'
 import { CATEGORIAS_BAR } from './estaciones'
+import { etiquetaMetodo } from './metodos-pago'
 
 // ── Configuración persistible ────────────────────────────────────────────────
 export interface TicketPrintConfig {
@@ -411,7 +412,7 @@ function renderTicketBody(data: TicketData, cfg: TicketPrintConfig, opts: { isLa
 
   const pagoHtml: string[] = []
   if (isBoleta && data.metodo_pago) {
-    pagoHtml.push(`<div class="muted center">Método: ${escapeHtml(data.metodo_pago.toUpperCase())}</div>`)
+    pagoHtml.push(`<div class="muted center">Método: ${escapeHtml(etiquetaMetodo(data.metodo_pago).toUpperCase())}</div>`)
   }
   // El monto por persona aparece tanto en boleta como en precuenta: para que
   // el cliente pueda decidir si paga separado al recibir la cuenta. En

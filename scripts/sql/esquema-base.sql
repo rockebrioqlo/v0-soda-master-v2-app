@@ -171,7 +171,7 @@ CREATE INDEX idx_items_orden ON soda_master.items_orden (orden_id);
 CREATE INDEX items_orden_cuenta_persona_idx ON soda_master.items_orden (cuenta_persona_id);
 CREATE INDEX items_orden_orden_pagado_idx ON soda_master.items_orden (orden_id, pagado);
 
--- [base] + descuento, dividido_en y pagos_metodo_check [migrate-pagos, F63] + cobrado_por y cobrado_por_nombre [ensurePagoSchema]
+-- [base] + descuento, dividido_en y pagos_metodo_check [ensurePagoSchema desde la sesión 27; antes migrate-pagos, F63] + cobrado_por y cobrado_por_nombre [ensurePagoSchema]
 CREATE TABLE soda_master.pagos (
   id UUID NOT NULL DEFAULT gen_random_uuid(),
   orden_id UUID NOT NULL,
@@ -188,7 +188,7 @@ CREATE TABLE soda_master.pagos (
   cobrado_por_nombre TEXT,
   CONSTRAINT pagos_pkey PRIMARY KEY (id),
   CONSTRAINT pagos_orden_id_fkey FOREIGN KEY (orden_id) REFERENCES soda_master.ordenes(id),
-  CONSTRAINT pagos_metodo_check CHECK (metodo IN ('efectivo', 'tarjeta'))
+  CONSTRAINT pagos_metodo_check CHECK (metodo IN ('efectivo', 'tarjeta', 'tarjeta_manual', 'transferencia', 'wibo'))
 );
 CREATE INDEX idx_pagos_orden ON soda_master.pagos (orden_id);
 

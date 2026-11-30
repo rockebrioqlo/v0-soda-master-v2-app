@@ -2,7 +2,15 @@ import { z } from 'zod'
 import { db, ErrorCobro } from '@/lib/db'
 import { ERRORES_COBRO } from '@/lib/cobro'
 import { requireAcceso, requireSesion } from '@/lib/sesion'
+import { tieneAlgunRol } from '@/lib/permisos-api'
 import { fechaOHoy, leerConsulta } from '@/lib/validacion-http'
+import {
+  METODOS_PAGO,
+  METODOS_SIN_EFECTIVO,
+  MENSAJE_REFERENCIA_PAGO,
+  ROLES_METODO_WIBO,
+  referenciaPagoValida,
+} from '@/lib/metodos-pago'
 
 export async function GET(request: Request) {
   try {
@@ -28,7 +36,7 @@ const dinero = z.number().int().min(0).max(100_000_000)
 const CobroSchema = z
   .object({
     orden_id: z.string().uuid(),
-    metodo: z.enum(['efectivo', 'tarjeta']),
+    metodo: z.enum(METODOS_PAGO),
     // Lo que la pantalla muestra como total (sin propina). Si no coincide con
     // el cálculo del servidor, el cobro se rechaza con 409.
     monto_esperado: dinero,
@@ -54,6 +62,24 @@ const CobroSchema = z
     referencia: z.string().trim().max(60).nullish(),
   })
   .strict()
+  // Sesión 27 (W2): reglas de los métodos nuevos. Wibo no recibe dinero en SodaMaster: exige referencia y no
+  // lleva propina; los métodos sin efectivo rechazan `efectivo_recibido`.
+  .superRefine((d, ctx) => {
+    const nuevo = (METODOS_SIN_EFECTIVO as readonly string[]).includes(d.metodo)
+    if (!nuevo) return
+    const ref = d.referencia ?? ''
+    if (d.metodo === 'wibo' && !ref) {
+      ctx.addIssue({ code: 'custom', path: ['referencia'], message: 'Pagado con Wibo exige la referencia o el número de retiro' })
+    } else if (ref && !referenciaPagoValida(ref)) {
+      ctx.addIssue({ code: 'custom', path: ['referencia'], message: MENSAJE_REFERENCIA_PAGO })
+    }
+    if (d.efectivo_recibido !== undefined && d.efectivo_recibido !== null) {
+      ctx.addIssue({ code: 'custom', path: ['efectivo_recibido'], message: 'Este método no recibe efectivo' })
+    }
+    if (d.metodo === 'wibo' && d.propina) {
+      ctx.addIssue({ code: 'custom', path: ['propina'], message: 'Pagado con Wibo no lleva propina' })
+    }
+  })
 
 export async function POST(request: Request) {
   try {
@@ -73,6 +99,13 @@ export async function POST(request: Request) {
       )
     }
     const d = parsed.data
+    // W2: quién puede registrar "pagado con Wibo" se comprueba aquí, con los roles de la sesión (nunca del navegador).
+    if (d.metodo === 'wibo' && !tieneAlgunRol(s.usuario.roles, ROLES_METODO_WIBO)) {
+      return Response.json(
+        { error: ERRORES_COBRO.METODO_NO_PERMITIDO.mensaje, codigo: 'METODO_NO_PERMITIDO' },
+        { status: 403 },
+      )
+    }
 
     const pago = await db.crearPago({
       orden_id: d.orden_id,
@@ -84,7 +117,7 @@ export async function POST(request: Request) {
       dividido_en: d.dividido_en,
       efectivo_recibido: d.efectivo_recibido ?? null,
       referencia: d.referencia ?? null,
-      usuario: { id: s.usuario.id, nombre: s.usuario.nombre },
+      usuario: { id: s.usuario.id, nombre: s.usuario.nombre, rol: s.usuario.rol },
     })
     return Response.json(pago, { status: 201 })
   } catch (error: any) {

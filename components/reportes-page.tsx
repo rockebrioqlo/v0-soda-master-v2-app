@@ -41,6 +41,7 @@ import {
 } from 'date-fns'
 import { Download, DollarSign, FileText, TrendingUp, Receipt, AlertTriangle } from 'lucide-react'
 import { formatCurrency } from '@/lib/helpers'
+import { ETIQUETAS_METODO } from '@/lib/metodos-pago'
 
 const COLORS = ['#f59e0b', '#3b82f6', '#10b981', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6']
 
@@ -65,6 +66,8 @@ interface VentaCategoria {
 }
 interface MetodoPago {
   metodo: string
+  /** 'wibo' = pagado en el tótem de Wibo (no entra a SodaMaster); el resto se cobra en SodaMaster. */
+  origen?: 'sodamaster' | 'wibo'
   cantidad_transacciones: number
   total: number
 }
@@ -143,11 +146,6 @@ const MOTIVOS_CNP_LABEL: Record<string, string> = {
   cliente_se_fue: 'Cliente se retiró sin pagar',
   error_mesero: 'Error del mesero',
   cortesia: 'Cortesía autorizada',
-}
-
-const ETIQUETAS_METODO: Record<string, string> = {
-  efectivo: 'Efectivo',
-  tarjeta: 'Tarjeta',
 }
 
 function rangoDesdePreset(preset: PresetRango): { desde: string; hasta: string } {
@@ -258,13 +256,30 @@ export function ReportesPage() {
   const totalOrdenes = resumen?.ordenes ?? 0
   const ticketPromedio = resumen?.ticket_promedio ?? 0
 
+  // Sesión 27 (W2): lo cobrado en SodaMaster (efectivo, transferencia, tarjeta manual) va separado de lo
+  // pagado con Wibo, que no entra a SodaMaster (control de Pedro).
   const metodosCompletos = useMemo<MetodoPago[]>(() => {
     const map = new Map<string, MetodoPago>()
     for (const m of metodosPago ?? []) map.set(m.metodo, m)
-    return ['efectivo', 'tarjeta'].map(
-      (m) => map.get(m) ?? { metodo: m, cantidad_transacciones: 0, total: 0 }
-    )
+    const conocidos = ['efectivo', 'transferencia', 'tarjeta_manual']
+    const otros = (metodosPago ?? []).filter((m) => m.origen !== 'wibo' && !conocidos.includes(m.metodo))
+    return [
+      ...conocidos.map((m) => map.get(m) ?? { metodo: m, origen: 'sodamaster' as const, cantidad_transacciones: 0, total: 0 }),
+      ...otros,
+    ]
   }, [metodosPago])
+  const metodoWibo = useMemo<MetodoPago>(
+    () =>
+      (metodosPago ?? []).find((m) => m.metodo === 'wibo') ?? {
+        metodo: 'wibo',
+        origen: 'wibo',
+        cantidad_transacciones: 0,
+        total: 0,
+      },
+    [metodosPago],
+  )
+  const totalCobradoSodaMaster = metodosCompletos.reduce((t, m) => t + m.total, 0)
+  const transaccionesSodaMaster = metodosCompletos.reduce((t, m) => t + m.cantidad_transacciones, 0)
 
   const categoriaData = useMemo(
     () =>
@@ -529,6 +544,21 @@ export function ReportesPage() {
                     <TableCell className="text-right">{formatCurrency(m.total)}</TableCell>
                   </TableRow>
                 ))}
+                <TableRow className="border-t-2 font-semibold" data-testid="total-cobrado-sodamaster">
+                  <TableCell>Total cobrado en SodaMaster</TableCell>
+                  <TableCell className="text-right">{transaccionesSodaMaster}</TableCell>
+                  <TableCell className="text-right">{formatCurrency(totalCobradoSodaMaster)}</TableCell>
+                </TableRow>
+                <TableRow className="bg-muted/40" data-testid="total-pagado-wibo">
+                  <TableCell className="font-medium">
+                    {ETIQUETAS_METODO.wibo}
+                    <span className="block text-xs font-normal text-muted-foreground">
+                      No entra a SodaMaster: control de lo cobrado en el tótem
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right">{metodoWibo.cantidad_transacciones}</TableCell>
+                  <TableCell className="text-right">{formatCurrency(metodoWibo.total)}</TableCell>
+                </TableRow>
               </TableBody>
             </Table>
           </CardContent>
@@ -536,7 +566,7 @@ export function ReportesPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Distribución por método</CardTitle>
+            <CardTitle>Distribución por método (cobrado en SodaMaster)</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="h-[320px]">

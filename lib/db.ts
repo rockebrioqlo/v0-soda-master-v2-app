@@ -16,6 +16,7 @@ import { ORIGENES_VALIDOS, esEstadoTerminal, type DestinoPatch } from './ordenes
 import { ESTADOS_ITEM, ESTADOS_ITEM_EDITABLES, type EstadoItem } from './items-reglas'
 import { CATEGORIAS_BAR, type Estacion } from './estaciones'
 import { formatCurrency } from './helpers'
+import { METODOS_PAGO_PERDIDA, mueveCaja as metodoMueveCaja, type MetodoPago } from './metodos-pago'
 import {
   autoModificacion,
   decidirCambioUsuario,
@@ -150,14 +151,6 @@ function normalizarRolesAdicionales(
     out.push(normalized)
   }
   return out
-}
-
-const METODOS_PAGO_DB = ['efectivo', 'tarjeta']
-
-function normalizarMetodoPago(metodo?: string | null): string {
-  if (!metodo) return 'efectivo'
-  if (METODOS_PAGO_DB.includes(metodo)) return metodo
-  return 'efectivo'
 }
 
 function mapPago(row: any): Pago {
@@ -393,6 +386,24 @@ async function ensurePagoSchema(): Promise<void> {
   const sql = getSql()
   await sql`ALTER TABLE soda_master.pagos ADD COLUMN IF NOT EXISTS cobrado_por UUID NULL`
   await sql`ALTER TABLE soda_master.pagos ADD COLUMN IF NOT EXISTS cobrado_por_nombre TEXT NULL`
+  // Sesión 27 (W2): el CHECK admite transferencia, tarjeta manual y wibo (lista: lib/metodos-pago.ts). Un solo
+  // statement: solo cambia la restricción si todavía no menciona wibo; compatible con el código anterior.
+  await sql`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'soda_master.pagos'::regclass AND conname = 'pagos_metodo_check'
+          AND pg_get_constraintdef(oid) LIKE '%wibo%'
+      ) THEN
+        ALTER TABLE soda_master.pagos DROP CONSTRAINT IF EXISTS pagos_metodo_check;
+        ALTER TABLE soda_master.pagos ADD CONSTRAINT pagos_metodo_check
+          CHECK (metodo IN ('efectivo', 'tarjeta', 'tarjeta_manual', 'transferencia', 'wibo'));
+      END IF;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+    END
+    $$
+  `
   try {
     await sql`
       CREATE OR REPLACE FUNCTION soda_master.assert_cobro(cond boolean, codigo text)
@@ -4474,7 +4485,7 @@ export const db = {
   // Las verificaciones usan `soda_master.assert_cobro`, que aborta todo.
   async crearPago(input: {
     orden_id: string
-    metodo: 'efectivo' | 'tarjeta'
+    metodo: MetodoPago
     monto_esperado: number
     item_orden_ids?: string[]
     item_partials?: Array<{ id: string; cantidad: number }>
@@ -4482,7 +4493,7 @@ export const db = {
     dividido_en?: number
     efectivo_recibido?: number | null
     referencia?: string | null
-    usuario: { id: string; nombre: string }
+    usuario: { id: string; nombre: string; rol?: string | null }
   }) {
     await ensureMesasSchema()
     await ensureItemPagoSchema()
@@ -4494,6 +4505,12 @@ export const db = {
     const sql = getSql()
     const ordenId = input.orden_id
     const metodo = input.metodo
+    // Sesión 27 (W2): "pagado con Wibo" no recibe dinero en SodaMaster; sin referencia no se registra.
+    const referenciaPago = (input.referencia ?? '').trim() || null
+    if (metodo === 'wibo') {
+      if (!referenciaPago) throw new ErrorCobro('REFERENCIA_REQUERIDA')
+      await ensureAuditoriaAdminTable()
+    }
     const divididoEn = Math.max(Math.floor(Number(input.dividido_en) || 1), 1)
 
     // ── 1) Lectura (fuera de la transacción; la transacción la revalida) ──
@@ -4650,7 +4667,7 @@ export const db = {
         vuelto = recibido - calc.totalAPagar
       }
     }
-    const mueveCaja = metodo === 'efectivo' && calc.totalAPagar > 0
+    const mueveCaja = metodoMueveCaja(metodo) && calc.totalAPagar > 0
 
     // ── 5) Transacción ──
     const pagoId = crypto.randomUUID()
@@ -4704,8 +4721,19 @@ export const db = {
       VALUES
         (${pagoId}::uuid, ${O}::uuid, ${metodo}, ${calc.total}, ${calc.propina},
          ${calc.descuento}, ${divididoEn}, ${vuelto}::numeric,
-         ${input.referencia ?? null}, TRUE, ${input.usuario.id}::uuid, ${input.usuario.nombre})
+         ${referenciaPago}, TRUE, ${input.usuario.id}::uuid, ${input.usuario.nombre})
     `)
+    // e2) W2: lo pagado con Wibo queda en la auditoría, en la misma transacción (sin datos personales)
+    if (metodo === 'wibo') {
+      consultas.push(sql`
+        INSERT INTO soda_master.auditoria_admin
+          (usuario_id, usuario_nombre, usuario_rol, accion, entidad, entidad_id, detalles)
+        VALUES (${input.usuario.id}::uuid, ${input.usuario.nombre}, ${input.usuario.rol ?? null},
+                'cobro_wibo', 'pago', ${pagoId}::uuid,
+                jsonb_build_object('orden_id', ${O}::uuid, 'pago_id', ${pagoId}::uuid,
+                                   'monto', ${calc.total}::numeric, 'referencia', ${referenciaPago}::text))
+      `)
+    }
     // f) reclamo de las líneas completas: si otro cobro ya las tomó, aborta todo
     if (lineasEnteras.length > 0) {
       consultas.push(sql`
@@ -5282,8 +5310,11 @@ export const db = {
         `Cobras ${formatCurrency(montoOriginal - monto)} menos de lo registrado (${formatCurrency(montoOriginal)}): indica el motivo (mínimo 3 caracteres).`,
       )
     }
-    const metodo = normalizarMetodoPago(input.metodo ?? 'efectivo')
-    const mueveCaja = metodo === 'efectivo'
+    const metodo = input.metodo ?? 'efectivo'
+    if (!(METODOS_PAGO_PERDIDA as readonly string[]).includes(metodo)) {
+      throw new ErrorOrden('METODO_INVALIDO', 400, 'Método de pago no válido para el cobro retroactivo.')
+    }
+    const mueveCaja = metodoMueveCaja(metodo)
     const referencia = input.referencia ?? `retroactivo:${P}`
     const pagoId = crypto.randomUUID()
     // Dejamos constancia en `ordenes.notas` para no perder el rastro.
@@ -6547,21 +6578,25 @@ export const db = {
     }))
   },
 
+  // Sesión 27 (W2): `tarjeta` (histórico) se suma a `tarjeta_manual`; lo pagado con Wibo sale con `origen = 'wibo'`
+  // para que el reporte lo separe de lo cobrado en SodaMaster (control de Pedro).
   async getReporteMetodosPago(desde: string, hasta: string) {
     await ensureTimestampTzMigration()
     const sql = getSql()
     const rows = await sql`
       SELECT
-        metodo,
+        CASE WHEN metodo = 'tarjeta' THEN 'tarjeta_manual' ELSE metodo END AS metodo,
+        CASE WHEN metodo = 'wibo' THEN 'wibo' ELSE 'sodamaster' END AS origen,
         COUNT(*)::int AS cantidad_transacciones,
         COALESCE(SUM(monto), 0)::numeric AS total
       FROM soda_master.pagos
       WHERE (created_at AT TIME ZONE 'America/Santiago')::date BETWEEN ${desde}::date AND ${hasta}::date
-      GROUP BY metodo
+      GROUP BY 1, 2
       ORDER BY total DESC
     `
     return (rows as any[]).map((r) => ({
       metodo: r.metodo,
+      origen: r.origen === 'wibo' ? ('wibo' as const) : ('sodamaster' as const),
       cantidad_transacciones: Number(r.cantidad_transacciones) || 0,
       total: Number(r.total) || 0,
     }))

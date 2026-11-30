@@ -20,7 +20,8 @@ export type EstadoComanda =
 
 export type EstadoItem = 'pendiente' | 'en_preparacion' | 'listo' | 'entregado' | 'problema'
 
-export type MetodoPago = 'efectivo' | 'tarjeta'
+import type { MetodoPago } from '@/lib/metodos-pago'
+export type { MetodoPago }
 
 export type TipoMerma = 
   | 'accidente' 

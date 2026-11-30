@@ -1,3 +1,4 @@
+// Sesión 27 (W2): la lista de métodos es la de lib/metodos-pago.ts; el CHECK también lo mantiene ensurePagoSchema.
 const { neon } = require('@neondatabase/serverless')
 const sql = neon(process.env.DATABASE_URL)
 
@@ -23,24 +24,24 @@ const sql = neon(process.env.DATABASE_URL)
 
   const noValidos = await sql`
     SELECT id, metodo FROM soda_master.pagos
-    WHERE metodo NOT IN ('efectivo', 'tarjeta')
+    WHERE metodo NOT IN ('efectivo', 'tarjeta', 'tarjeta_manual', 'transferencia', 'wibo')
   `
   if (noValidos.length > 0) {
     console.log('Normalizando metodos a "efectivo":', JSON.stringify(noValidos))
     await sql`
       UPDATE soda_master.pagos
       SET metodo = 'efectivo'
-      WHERE metodo NOT IN ('efectivo', 'tarjeta')
+      WHERE metodo NOT IN ('efectivo', 'tarjeta', 'tarjeta_manual', 'transferencia', 'wibo')
     `
   } else {
-    console.log('No hay pagos con metodos fuera de (efectivo, tarjeta).')
+    console.log('No hay pagos con metodos fuera de (efectivo, tarjeta, tarjeta_manual, transferencia, wibo).')
   }
 
   await sql`ALTER TABLE soda_master.pagos DROP CONSTRAINT IF EXISTS pagos_metodo_check`
   await sql`
     ALTER TABLE soda_master.pagos
     ADD CONSTRAINT pagos_metodo_check
-    CHECK (metodo IN ('efectivo', 'tarjeta'))
+    CHECK (metodo IN ('efectivo', 'tarjeta', 'tarjeta_manual', 'transferencia', 'wibo'))
   `
 
   console.log('Despues:')

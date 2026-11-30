@@ -228,7 +228,16 @@ export const ERRORES_COBRO: Record<string, { status: number; mensaje: string }> 
   },
   CAJA_CERRADA: {
     status: 409,
-    mensaje: 'No hay caja abierta. Abre la caja para cobrar en efectivo (o cobra con tarjeta).',
+    mensaje: 'No hay caja abierta. Abre la caja para cobrar en efectivo (o cobra con otro método).',
+  },
+  // Sesión 27 (W2): métodos transferencia, tarjeta manual y pagado con Wibo.
+  REFERENCIA_REQUERIDA: {
+    status: 400,
+    mensaje: 'Pagado con Wibo exige la referencia o el número de retiro de Wibo.',
+  },
+  METODO_NO_PERMITIDO: {
+    status: 403,
+    mensaje: 'No tienes permiso para registrar pagos con este método.',
   },
   ORDEN_NO_ENCONTRADA: { status: 404, mensaje: 'La orden no existe.' },
   ITEM_INVALIDO: { status: 400, mensaje: 'Alguno de los ítems no pertenece a la orden.' },

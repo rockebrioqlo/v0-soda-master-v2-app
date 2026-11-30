@@ -1,5 +1,5 @@
 /**
- * Módulo `cobro` (sesión 5): monto calculado por el servidor, efectivo con vuelto, tarjeta, propina,
+ * Módulo `cobro` (sesión 5; desde la sesión 27 incluye `metodos-pago.cjs`): monto calculado por el servidor, efectivo con vuelto, tarjeta, propina,
  * descuento (sesión 12: prorrateo exacto, F17 y F25), cobro parcial por ítems y por cantidad, doble cobro, cobros simultáneos, roles y caja
  * cuadrada (cierre con diferencia 0). Si ya hay una caja abierta ajena, se omiten las partes de efectivo.
  */
@@ -319,5 +319,9 @@ exports.correr = async function (ctx) {
 
   // Sesión W3 (F69): monto obligatorio, 0 válido, 403, 409 y carrera del cierre.
   if (sinCaja) await require('./caja-cierre.cjs').correr(ctx)
+  await L.limpiarMesas(ctx)
+
+  // Sesión 27 (W2): transferencia, tarjeta manual y pagado con Wibo.
+  await require('./metodos-pago.cjs').correr(ctx)
   await L.limpiarMesas(ctx)
 }
