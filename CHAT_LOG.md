@@ -741,3 +741,15 @@
 - Errores que tuve en el camino: la primera corrida del humo falló con 500 porque `enviarComanda` consultaba la columna nueva antes de migrar (se agregó `ensureMesasSchema` en `crearOrden` y `enviarComanda`); esa corrida abortada dejó una caja abierta que se cerró con diferencia 0. Un caso de la prueba corría después de fusionar las mesas 6 y 7 y se movió antes.
 - Cosas que vi y no toqué: F78 (pendiente) y F80 (por decidir; el movimiento `ajuste` de caja no cuenta en el esperado). El diálogo de fusión se ve más ancho de lo previsto en un panel chico del navegador (estético). `pnpm build` modifica `next-env.d.ts` (se restauró).
 - Pendiente / siguiente sesión: asignar una venta de Wibo a una mesa (depende de W4), el permiso definitivo (I5, sección 7 del ROADMAP), W1 cuando lleguen las respuestas de Wibo, F78 y F80. No se generó el prompt de la sesión siguiente.
+
+## Decisión: sin SaaS en este proyecto | 01-12-2026 | sesión 32 (continuación)
+
+- Qué se pidió: tras contar lo que queda del ROADMAP, el usuario dijo que se olvide el SaaS porque tiene otro proyecto enfocado en eso y prefiere ir de a un proyecto (es una sola persona).
+- Qué se hizo: se registró la decisión en `ROADMAP.md` (sección «Decisiones del usuario», «Fuera de alcance», sesión 28 descartada, tabla de avance y pendientes del usuario) y en `AGENTS.md` (contexto comercial: no proponer tenants, planes ni RLS entre locales). Solo documentos; sin cambios de código.
+- Efecto: quedan 12 sesiones del ROADMAP (sin la 28) más P1 a P5; las demás no cambian. La 27 se sigue leyendo como configuración del único local.
+
+## Decisión: foco solo en Pedro, sin localización por país | 01-12-2026 | sesión 32 (continuación)
+
+- Qué se pidió: el usuario dijo que la localización por país también queda fuera, que el foco es solo Pedro hasta terminar, y que si vuelve a pensar en SaaS será cuando el proyecto esté terminado y probado en producción.
+- Qué se hizo: en `ROADMAP.md` la meta se reemplazó por «solo Pedro, Chile»; la sesión 27 y el Bloque F (México) quedan descartados y K4 también; la parte útil de la 27 (completar en `lib/aviso-privacidad.ts` los datos del responsable) pasa a la sesión 27b con el insumo nuevo I11 en la sección 7; `AGENTS.md` lo recuerda. Solo documentos; lo ya hecho para México (aviso `AVISO_MX`, RUT) se conserva sin ampliarse.
+- Efecto: quedan 11 sesiones del ROADMAP (sin la 27 de localización ni la 28) más P1 a P5. Sin datos externos: 22a, 25, 26 y 29. Con datos de terceros: W1, W4, W5 (Wibo), W7, W8, 22b, 22c a 22e y 27b (I11, Pedro).
