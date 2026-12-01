@@ -325,6 +325,10 @@ exports.correr = async function (ctx) {
   await require('./metodos-pago.cjs').correr(ctx)
   await L.limpiarMesas(ctx)
 
+  // Sesión 29 (W6b): efectivo con la caja cerrada («sin caja»), su asignación a la próxima caja y las carreras con la apertura.
+  await require('./cobro-sin-caja.cjs').correr(ctx)
+  await L.limpiarMesas(ctx)
+
   // Sesión 28 (W6): botón «Enviar y Cobrar» del POS (envío + cobro, recuperación, híbrida y carreras).
   await require('./enviar-cobrar.cjs').correr(ctx)
   await L.limpiarMesas(ctx)

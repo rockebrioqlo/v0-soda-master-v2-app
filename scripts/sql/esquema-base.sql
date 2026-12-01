@@ -549,6 +549,26 @@ CREATE TABLE soda_master.movimientos_caja (
 );
 CREATE INDEX movimientos_caja_caja_id_idx ON soda_master.movimientos_caja (caja_id, created_at);
 
+-- [ensureCajaSchema]
+CREATE TABLE soda_master.cobros_sin_caja (
+  id UUID NOT NULL DEFAULT gen_random_uuid(),
+  pago_id UUID NOT NULL,
+  efectivo_recibido NUMERIC(12,2) NOT NULL,
+  vuelto NUMERIC(12,2) NOT NULL DEFAULT 0,
+  motivo TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  caja_id UUID,
+  asignado_en TIMESTAMPTZ,
+  CONSTRAINT cobros_sin_caja_pkey PRIMARY KEY (id),
+  CONSTRAINT cobros_sin_caja_pago_id_key UNIQUE (pago_id),
+  CONSTRAINT cobros_sin_caja_caja_id_fkey FOREIGN KEY (caja_id) REFERENCES soda_master.cajas(id),
+  CONSTRAINT cobros_sin_caja_efectivo_recibido_check CHECK (efectivo_recibido > 0),
+  CONSTRAINT cobros_sin_caja_vuelto_check CHECK (vuelto >= 0),
+  CONSTRAINT cobros_sin_caja_motivo_check CHECK (motivo IN ('cambio_cajero', 'conteo_dinero', 'otro')),
+  CONSTRAINT cobros_sin_caja_asignacion_check CHECK ((caja_id IS NULL) = (asignado_en IS NULL))
+);
+CREATE INDEX cobros_sin_caja_pendientes_idx ON soda_master.cobros_sin_caja (created_at) WHERE caja_id IS NULL;
+
 -- ─────────────────────────────── Configuración y permisos ───────────────────────────────
 
 -- [base]

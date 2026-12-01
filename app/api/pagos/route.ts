@@ -4,6 +4,7 @@ import { ERRORES_COBRO } from '@/lib/cobro'
 import { requireAcceso, requireSesion } from '@/lib/sesion'
 import { tieneAlgunRol } from '@/lib/permisos-api'
 import { fechaOHoy, leerConsulta } from '@/lib/validacion-http'
+import { MOTIVOS_SIN_CAJA, ROLES_COBRO_SIN_CAJA } from '@/lib/cobro-sin-caja'
 import {
   METODOS_PAGO,
   METODOS_SIN_EFECTIVO,
@@ -60,11 +61,16 @@ const CobroSchema = z
     dividido_en: z.number().int().min(1).max(20).optional(),
     efectivo_recibido: dinero.nullish(),
     referencia: z.string().trim().max(60).nullish(),
+    // Sesión 29 (W6b): efectivo con la caja cerrada. El servidor comprueba el rol y que no haya caja abierta.
+    sin_caja: z.object({ motivo: z.enum(MOTIVOS_SIN_CAJA) }).strict().nullish(),
   })
   .strict()
   // Sesión 27 (W2): reglas de los métodos nuevos. Wibo no recibe dinero en SodaMaster: exige referencia y no
   // lleva propina; los métodos sin efectivo rechazan `efectivo_recibido`.
   .superRefine((d, ctx) => {
+    if (d.sin_caja && d.metodo !== 'efectivo') {
+      ctx.addIssue({ code: 'custom', path: ['sin_caja'], message: 'El cobro sin caja solo aplica al efectivo' })
+    }
     const nuevo = (METODOS_SIN_EFECTIVO as readonly string[]).includes(d.metodo)
     if (!nuevo) return
     const ref = d.referencia ?? ''
@@ -107,6 +113,14 @@ export async function POST(request: Request) {
       )
     }
 
+    // W6b: quién puede cobrar en efectivo sin caja se comprueba aquí, con los roles de la sesión (nunca del navegador).
+    if (d.sin_caja && !tieneAlgunRol(s.usuario.roles, ROLES_COBRO_SIN_CAJA)) {
+      return Response.json(
+        { error: ERRORES_COBRO.SIN_CAJA_NO_PERMITIDO.mensaje, codigo: 'SIN_CAJA_NO_PERMITIDO' },
+        { status: 403 },
+      )
+    }
+
     const pago = await db.crearPago({
       orden_id: d.orden_id,
       metodo: d.metodo,
@@ -117,6 +131,7 @@ export async function POST(request: Request) {
       dividido_en: d.dividido_en,
       efectivo_recibido: d.efectivo_recibido ?? null,
       referencia: d.referencia ?? null,
+      sin_caja: d.sin_caja ?? null,
       usuario: { id: s.usuario.id, nombre: s.usuario.nombre, rol: s.usuario.rol },
     })
     return Response.json(pago, { status: 201 })

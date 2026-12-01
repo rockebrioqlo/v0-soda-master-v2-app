@@ -40,12 +40,14 @@ import { calcularCobro, propinaPermitida, type ConfigCobro, type PropinaCobro } 
 import { etiquetaMetodo, type MetodoPago } from '@/lib/metodos-pago'
 import {
   CODIGOS_COBRO_RECARGAR,
+  CODIGOS_COBRO_REVISAR_CAJA,
   CODIGOS_COBRO_YA_PAGADO,
   armarPayloadCobro,
   digitosANumero,
   motivoCobroNoConfirmable,
 } from '@/lib/cobro-cliente'
 import { PanelMetodoPago } from '@/components/cobro/panel-metodo-pago'
+import { useEstadoCaja } from '@/components/cobro/use-estado-caja'
 import type { Comanda, ItemComanda } from '@/lib/types'
 
 /** Lo que ofrece el cobro en SodaMaster: Wibo no se ofrece porque ya se preguntó en el paso 1. */
@@ -105,7 +107,6 @@ export function DialogoEnviarCobrar({ comanda, onEnviar, onAplicarDescuento, onC
   const [propinaValor, setPropinaValor] = useState(
     String(propinasHabilitadas ? Number(configuracion.propina_default) || 0 : 0),
   )
-  const [cajaAbierta, setCajaAbierta] = useState<boolean | null>(null)
 
   const configCobro: ConfigCobro = useMemo(
     () => ({
@@ -158,28 +159,11 @@ export function DialogoEnviarCobrar({ comanda, onEnviar, onAplicarDescuento, onC
   const propinaOk = propinaPermitida(calculoCobro.base, propinaInput, propinasHabilitadas)
   const efectivoNum = digitosANumero(efectivoRecibido)
 
-  // Estado de la caja: el efectivo se desactiva con «Abre la caja» cuando está cerrada (hasta W6b el servidor responde 409).
-  const revisarCaja = useCallback(async () => {
-    try {
-      const res = await fetch('/api/caja')
-      if (!res.ok) return setCajaAbierta(null)
-      const data = await res.json().catch(() => null)
-      setCajaAbierta(typeof data?.abierta === 'boolean' ? data.abierta : null)
-    } catch {
-      setCajaAbierta(null)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (paso === 'cobro') void revisarCaja()
-  }, [paso, revisarCaja])
-
-  useEffect(() => {
-    if (cajaAbierta === false && metodo === 'efectivo') {
-      setMetodo('transferencia')
-      setEfectivoRecibido('')
-    }
-  }, [cajaAbierta, metodo])
+  // Estado de la caja (sesión 29, W6b): con la caja cerrada el efectivo se cobra «sin caja», con confirmación del cajero.
+  const caja = useEstadoCaja(paso === 'cobro')
+  const { cajaAbierta, revisar: revisarCaja } = caja
+  const efectivoSinCaja = metodo === 'efectivo' && cajaAbierta === false
+  const reglaSinCaja = { requerido: efectivoSinCaja, confirmado: caja.confirmado }
 
   // ── Acciones ──
   const responderWibo = async (pagadoConWibo: boolean) => {
@@ -219,6 +203,11 @@ export function DialogoEnviarCobrar({ comanda, onEnviar, onAplicarDescuento, onC
       } catch {
         /* el siguiente refresco lo resuelve */
       }
+    }
+    if (codigo && CODIGOS_COBRO_REVISAR_CAJA.includes(codigo)) {
+      // La caja se abrió o se cerró mientras tanto: se vuelve a leer y se pide confirmar de nuevo.
+      caja.reiniciarConfirmacion()
+      await revisarCaja()
     }
     if (codigo === 'ORDEN_YA_PAGADA') {
       // Otra pestaña, o un reintento cuyo primer intento sí llegó: no se cobra dos veces.
@@ -277,7 +266,7 @@ export function DialogoEnviarCobrar({ comanda, onEnviar, onAplicarDescuento, onC
 
   const confirmarCobro = async () => {
     if (cobrando) return
-    const motivo = motivoCobroNoConfirmable({ metodo, referencia, efectivoRecibido: efectivoNum, totalAPagar: calculoCobro.totalAPagar })
+    const motivo = motivoCobroNoConfirmable({ metodo, referencia, efectivoRecibido: efectivoNum, totalAPagar: calculoCobro.totalAPagar, sinCaja: reglaSinCaja })
     if (motivo) return showToast(motivo, 'error')
     if (itemsAPagar.length === 0) return showToast('No hay ítems seleccionados para cobrar', 'error')
     if (!propinaOk) return showToast('La propina no es válida', 'error')
@@ -296,17 +285,24 @@ export function DialogoEnviarCobrar({ comanda, onEnviar, onAplicarDescuento, onC
           efectivoRecibido: efectivoNum,
           referencia,
           itemOrdenIds: parcial && !cierra ? Array.from(ids) : undefined,
+          sinCaja: efectivoSinCaja ? { motivo: caja.motivo } : null,
         }),
       )
       reflejarPago(pago, ids, cierra)
       setEfectivoRecibido('')
       setReferencia('')
+      if (efectivoSinCaja) {
+        // cada cobro sin caja se confirma por separado; se refresca lo que espera a la próxima caja
+        caja.reiniciarConfirmacion()
+        void revisarCaja()
+      }
       if (cierra) {
         setOrdenCerrada(true)
         const vuelto = Number(pago?.vuelto) || 0
         setMensajeListo(
           `Pago confirmado con ${etiquetaMetodo(metodo)}: ${formatCurrency(calculoCobro.totalAPagar)}` +
             (metodo === 'efectivo' && vuelto > 0 ? ` (vuelto ${formatCurrency(vuelto)})` : '') +
+            (efectivoSinCaja ? '. El efectivo quedó SIN CAJA: se sumará a la próxima caja que se abra' : '') +
             '. La comanda quedó pagada; la mesa sigue ocupada hasta liberarla.',
         )
         setPaso('listo')
@@ -348,7 +344,7 @@ export function DialogoEnviarCobrar({ comanda, onEnviar, onAplicarDescuento, onC
     cobrando ||
     itemsAPagar.length === 0 ||
     !propinaOk ||
-    motivoCobroNoConfirmable({ metodo, referencia, efectivoRecibido: efectivoNum, totalAPagar: calculoCobro.totalAPagar }) !== null
+    motivoCobroNoConfirmable({ metodo, referencia, efectivoRecibido: efectivoNum, totalAPagar: calculoCobro.totalAPagar, sinCaja: reglaSinCaja }) !== null
 
   const avisoRecuperacion = errorCobro && (
     <div role="alert" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
@@ -574,15 +570,14 @@ export function DialogoEnviarCobrar({ comanda, onEnviar, onAplicarDescuento, onC
               onEfectivoRecibido={setEfectivoRecibido}
               totalAPagar={calculoCobro.totalAPagar}
               cajaAbierta={cajaAbierta}
+              sinCaja={{
+                confirmado: caja.confirmado,
+                onConfirmado: caja.setConfirmado,
+                motivo: caja.motivo,
+                onMotivo: caja.setMotivo,
+                pendientes: caja.pendientes,
+              }}
             />
-            {cajaAbierta === false && (
-              <p role="note" className="text-xs text-amber-400">
-                La caja está cerrada: para cobrar en efectivo ábrela en Caja y vuelve a esta comanda.{' '}
-                <button type="button" className="underline" onClick={() => void revisarCaja()}>
-                  Revisar de nuevo
-                </button>
-              </p>
-            )}
 
             <Totales calculo={calculoCobro} propinaVisible={propinasHabilitadas} />
             <Button

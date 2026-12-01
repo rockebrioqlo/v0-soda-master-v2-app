@@ -16,6 +16,12 @@ import { cn } from '@/lib/utils'
 import { formatCurrency } from '@/lib/helpers'
 import { etiquetaMetodo, type MetodoPago } from '@/lib/metodos-pago'
 import { digitosANumero } from '@/lib/cobro-cliente'
+import {
+  ETIQUETAS_MOTIVO_SIN_CAJA,
+  MOTIVOS_SIN_CAJA,
+  type MotivoSinCaja,
+  type ResumenSinCaja,
+} from '@/lib/cobro-sin-caja'
 
 interface PanelMetodoPagoProps {
   /** Métodos que se ofrecen, en este orden. */
@@ -30,10 +36,19 @@ interface PanelMetodoPagoProps {
   /** Lo que entrega el cliente (total + propina). */
   totalAPagar: number
   /**
-   * Estado de la caja: `false` desactiva el efectivo con «Abre la caja» (hasta W6b el servidor lo rechaza con 409);
-   * `undefined` o `null` = no se controla o no se sabe (comportamiento de Pagos).
+   * Estado de la caja. `false` (cerrada): el efectivo se cobra «sin caja» (emergencia, sesión 29 W6b) y pide la
+   * confirmación de `sinCaja`; `undefined` o `null` = no se sabe: el efectivo se ofrece normal y el servidor decide.
    */
   cajaAbierta?: boolean | null
+  /** Confirmación del cobro sin caja (solo se usa con la caja cerrada). */
+  sinCaja?: {
+    confirmado: boolean
+    onConfirmado: (v: boolean) => void
+    motivo: MotivoSinCaja
+    onMotivo: (m: MotivoSinCaja) => void
+    /** Lo que ya espera a la próxima caja (informativo). */
+    pendientes?: ResumenSinCaja | null
+  }
   /** Prefijo de los `id` de los campos (por defecto `pagos`, el de siempre en Pagos). */
   idBase?: string
 }
@@ -54,6 +69,7 @@ export function PanelMetodoPago({
   onEfectivoRecibido,
   totalAPagar,
   cajaAbierta,
+  sinCaja,
   idBase = 'pagos',
 }: PanelMetodoPagoProps) {
   const efectivoNum = digitosANumero(efectivoRecibido)
@@ -65,20 +81,19 @@ export function PanelMetodoPago({
       <div className="grid grid-cols-2 gap-3">
         {metodos.map((m) => {
           const Icono = ICONOS[m] ?? CreditCard
-          const sinCaja = m === 'efectivo' && cajaCerrada
+          const efectivoSinCaja = m === 'efectivo' && cajaCerrada
           return (
             <Button
               key={m}
               type="button"
               variant={metodo === m ? 'default' : 'outline'}
               aria-pressed={metodo === m}
-              disabled={sinCaja}
               onClick={() => onMetodo(m)}
-              className={cn('flex h-20 flex-col', sinCaja ? 'gap-0.5' : 'gap-2', metodo === m && 'bg-amber-500 text-zinc-900')}
+              className={cn('flex h-20 flex-col', efectivoSinCaja ? 'gap-0.5' : 'gap-2', metodo === m && 'bg-amber-500 text-zinc-900')}
             >
               <Icono className="h-6 w-6" />
               {etiquetaMetodo(m)}
-              {sinCaja && <span className="text-xs font-normal">Abre la caja</span>}
+              {efectivoSinCaja && <span className="text-xs font-normal">Sin caja</span>}
             </Button>
           )
         })}
@@ -109,6 +124,51 @@ export function PanelMetodoPago({
               auditoría.
             </p>
           )}
+        </div>
+      )}
+
+      {metodo === 'efectivo' && cajaCerrada && sinCaja && (
+        <div role="group" aria-label="Cobro en efectivo sin caja" className="mt-4 space-y-3 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+          <p className="font-semibold text-amber-400">La caja está cerrada: cobro de emergencia sin caja</p>
+          <p className="text-muted-foreground">
+            El efectivo queda registrado como «sin caja» y se suma a la próxima caja que se abra. No lo incluyas en el
+            fondo inicial al abrirla.
+            {sinCaja.pendientes && sinCaja.pendientes.cantidad > 0 && (
+              <>
+                {' '}Ya esperan {sinCaja.pendientes.cantidad} cobro{sinCaja.pendientes.cantidad === 1 ? '' : 's'} por{' '}
+                {formatCurrency(sinCaja.pendientes.monto_neto)}.
+              </>
+            )}
+          </p>
+          <div>
+            <label htmlFor={`${idBase}-motivo-sin-caja`} className="mb-1 block text-muted-foreground">
+              Motivo
+            </label>
+            <select
+              id={`${idBase}-motivo-sin-caja`}
+              value={sinCaja.motivo}
+              onChange={(e) => sinCaja.onMotivo(e.target.value as MotivoSinCaja)}
+              className="w-full rounded-md border border-border bg-muted px-3 py-2 text-foreground"
+            >
+              {MOTIVOS_SIN_CAJA.map((m) => (
+                <option key={m} value={m}>
+                  {ETIQUETAS_MOTIVO_SIN_CAJA[m]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-start gap-2">
+            <input
+              id={`${idBase}-confirma-sin-caja`}
+              type="checkbox"
+              checked={sinCaja.confirmado}
+              onChange={(e) => sinCaja.onConfirmado(e.target.checked)}
+              className="mt-1 h-4 w-4"
+            />
+            <label htmlFor={`${idBase}-confirma-sin-caja`} className="text-foreground">
+              Confirmo que cobro este efectivo sin caja
+            </label>
+          </div>
         </div>
       )}
 

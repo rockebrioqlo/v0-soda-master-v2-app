@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dialog'
 import { showToast } from '@/components/toast'
 import { CABECERA_SONDEO } from '@/lib/sesion-reglas'
+import { ETIQUETAS_MOTIVO_SIN_CAJA, type ResumenSinCaja } from '@/lib/cobro-sin-caja'
 import {
   Wallet,
   ArrowDownCircle,
@@ -117,6 +118,9 @@ export function CajaPage() {
   } | null>(null)
 
   const [abrirOpen, setAbrirOpen] = useState(false)
+  // Sesión 29 (W6b): efectivo cobrado con la caja cerrada que espera a esta apertura.
+  const [sinCaja, setSinCaja] = useState<ResumenSinCaja | null>(null)
+  const [confirmaSinCaja, setConfirmaSinCaja] = useState(false)
   const [fondoInput, setFondoInput] = useState('')
   const [notasApertura, setNotasApertura] = useState('')
 
@@ -140,10 +144,12 @@ export function CajaPage() {
         setCaja(data.caja)
         setMovimientos(data.movimientos || [])
         setResumen(data.resumen || null)
+        setSinCaja(null)
       } else {
         setCaja(null)
         setMovimientos([])
         setResumen(null)
+        setSinCaja((data?.sin_caja as ResumenSinCaja | undefined) ?? null)
       }
     } catch (e: any) {
       showToast(e?.message || 'Error cargando caja', 'error')
@@ -182,6 +188,11 @@ export function CajaPage() {
       showToast('Fondo inicial inválido', 'error')
       return
     }
+    const hayPendientes = (sinCaja?.cantidad ?? 0) > 0
+    if (hayPendientes && !confirmaSinCaja) {
+      showToast('Confirma que el fondo no incluye el efectivo cobrado sin caja', 'error')
+      return
+    }
     try {
       const res = await fetch('/api/caja', {
         method: 'POST',
@@ -189,14 +200,29 @@ export function CajaPage() {
         body: JSON.stringify({
           fondo_inicial: fondo,
           notas: notasApertura.trim() || null,
+          // el servidor exige que coincida con lo que hay pendiente al abrir (si cambió, 409 y se vuelve a confirmar)
+          ...(hayPendientes ? { confirmar_sin_caja: sinCaja!.monto_neto } : {}),
         }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.error || 'No se pudo abrir la caja')
-      showToast('Caja abierta', 'success')
+      if (!res.ok) {
+        if (data?.codigo === 'SIN_CAJA_REQUERIDO' || data?.codigo === 'SIN_CAJA_CAMBIO') {
+          setConfirmaSinCaja(false)
+          await recargar()
+        }
+        throw new Error(data?.error || 'No se pudo abrir la caja')
+      }
+      const asignado = data?.sin_caja_asignado
+      showToast(
+        asignado?.cantidad > 0
+          ? `Caja abierta. Se sumaron ${asignado.cantidad} cobro(s) sin caja por ${formatCurrency(asignado.monto_neto)} al esperado.`
+          : 'Caja abierta',
+        'success',
+      )
       setAbrirOpen(false)
       setFondoInput('')
       setNotasApertura('')
+      setConfirmaSinCaja(false)
       await recargar()
     } catch (e: any) {
       showToast(e?.message || 'Error abriendo caja', 'error')
@@ -335,7 +361,26 @@ export function CajaPage() {
                 Los pagos en efectivo quedan registrados aquí.
               </p>
             </div>
-            <Button onClick={() => setAbrirOpen(true)} className="bg-amber-500 text-zinc-900 hover:bg-amber-400">
+            {sinCaja && sinCaja.cantidad > 0 && (
+              <div role="alert" className="w-full max-w-xl rounded-lg border border-amber-500/60 bg-amber-500/10 p-3 text-left text-sm">
+                <p className="font-semibold text-amber-400">
+                  Hay {sinCaja.cantidad} cobro{sinCaja.cantidad === 1 ? '' : 's'} en efectivo sin caja por{' '}
+                  {formatCurrency(sinCaja.monto_neto)}
+                </p>
+                <p className="text-muted-foreground">
+                  Ese dinero está en el cajón sin pertenecer a ninguna caja. Se suma a la próxima caja que abras
+                  (no lo incluyas en el fondo inicial).
+                </p>
+              </div>
+            )}
+            <Button
+              onClick={() => {
+                setConfirmaSinCaja(false)
+                void recargar()
+                setAbrirOpen(true)
+              }}
+              className="bg-amber-500 text-zinc-900 hover:bg-amber-400"
+            >
               Abrir caja
             </Button>
           </CardContent>
@@ -505,6 +550,38 @@ export function CajaPage() {
                 Dinero físico que dejas en caja para dar vueltos al iniciar.
               </p>
             </div>
+            {sinCaja && sinCaja.cantidad > 0 && (
+              <div role="group" aria-label="Cobros en efectivo sin caja" className="space-y-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+                <p className="font-semibold text-amber-400">
+                  Se sumarán a esta caja {sinCaja.cantidad} cobro{sinCaja.cantidad === 1 ? '' : 's'} sin caja por{' '}
+                  {formatCurrency(sinCaja.monto_neto)}
+                </p>
+                <ul className="max-h-32 space-y-0.5 overflow-y-auto text-xs text-muted-foreground">
+                  {sinCaja.items.map((i) => (
+                    <li key={i.pago_id}>
+                      {formatHora(i.created_at)} · {i.mesa_nombre ?? 'Sin mesa'} · {formatCurrency(i.monto_neto)} ·{' '}
+                      {ETIQUETAS_MOTIVO_SIN_CAJA[i.motivo]}
+                      {i.cobrado_por_nombre ? ` · ${i.cobrado_por_nombre}` : ''}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-muted-foreground">
+                  El fondo inicial NO debe incluir este dinero: se agrega solo al efectivo esperado.
+                </p>
+                <div className="flex items-start gap-2">
+                  <input
+                    id="caja-confirma-sin-caja"
+                    type="checkbox"
+                    checked={confirmaSinCaja}
+                    onChange={(e) => setConfirmaSinCaja(e.target.checked)}
+                    className="mt-1 h-4 w-4"
+                  />
+                  <label htmlFor="caja-confirma-sin-caja" className="text-foreground">
+                    Entiendo: el fondo no incluye estos {formatCurrency(sinCaja.monto_neto)}
+                  </label>
+                </div>
+              </div>
+            )}
             <div>
               <label htmlFor="caja-notas-opcional" className="mb-1 block text-sm">Notas (opcional)</label>
               <Textarea id="caja-notas-opcional"
@@ -519,7 +596,7 @@ export function CajaPage() {
             <Button variant="outline" onClick={() => setAbrirOpen(false)}>
               Cancelar
             </Button>
-            <Button onClick={handleAbrir} disabled={fondoInput === ''} className="bg-amber-500 text-zinc-900 hover:bg-amber-400">
+            <Button onClick={handleAbrir} disabled={fondoInput === '' || ((sinCaja?.cantidad ?? 0) > 0 && !confirmaSinCaja)} className="bg-amber-500 text-zinc-900 hover:bg-amber-400">
               Abrir
             </Button>
           </DialogFooter>

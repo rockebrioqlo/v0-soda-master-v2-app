@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { useEffect, useRef, useState } from 'react'
 import { enfocarContenido } from '@/lib/enfocar-contenido'
+import { AvisoSinCaja } from '@/components/aviso-sin-caja'
 import { BottomNav } from '@/components/bottom-nav'
 import { RelojAviso } from '@/components/reloj-aviso'
 
@@ -167,6 +168,9 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
       {/* Aviso si el reloj del cajero está desfasado vs la hora oficial */}
       <RelojAviso />
+
+      {/* Sesión 29 (W6b): efectivo cobrado con la caja cerrada que espera a la próxima caja */}
+      <AvisoSinCaja />
 
       {/* Header */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card px-3 md:px-4 lg:px-6">

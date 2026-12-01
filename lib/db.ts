@@ -17,6 +17,7 @@ import { ESTADOS_ITEM, ESTADOS_ITEM_EDITABLES, type EstadoItem } from './items-r
 import { CATEGORIAS_BAR, type Estacion } from './estaciones'
 import { formatCurrency } from './helpers'
 import { METODOS_PAGO_PERDIDA, mueveCaja as metodoMueveCaja, type MetodoPago } from './metodos-pago'
+import { MOTIVOS_SIN_CAJA, type MotivoSinCaja, type ResumenSinCaja } from './cobro-sin-caja'
 import {
   autoModificacion,
   decidirCambioUsuario,
@@ -1808,6 +1809,8 @@ export interface ReglaIntentos {
 // el efectivo contado vs el esperado (fondo + entradas - salidas) y
 // queda la diferencia (puede ser cuadre, sobrante o faltante).
 let _cajaReady = false
+/** Candado de la transacción que serializa la apertura de caja con el cobro sin caja (sesión 29, W6b). */
+const LOCK_CAJA = 7290001
 async function ensureCajaSchema(): Promise<void> {
   if (_cajaReady) return
   const sql = getSql()
@@ -1850,6 +1853,27 @@ async function ensureCajaSchema(): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS cajas_solo_una_abierta
       ON soda_master.cajas ((estado))
       WHERE estado = 'abierta'
+  `
+  // Sesión 29 (W6b): efectivo cobrado con la caja cerrada. Queda pendiente (`caja_id` vacío) hasta que la próxima
+  // caja que se abra lo asigne en la misma transacción de la apertura. Invariante: con una caja abierta no hay
+  // pendientes. `pago_id` único: un pago se asigna una sola vez. Sin columnas de usuario (quién cobró está en `pagos`).
+  await sql`
+    CREATE TABLE IF NOT EXISTS soda_master.cobros_sin_caja (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      pago_id UUID NOT NULL UNIQUE,
+      efectivo_recibido NUMERIC(12,2) NOT NULL CHECK (efectivo_recibido > 0),
+      vuelto NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (vuelto >= 0),
+      motivo TEXT NOT NULL CHECK (motivo IN ('cambio_cajero','conteo_dinero','otro')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      caja_id UUID NULL REFERENCES soda_master.cajas(id),
+      asignado_en TIMESTAMPTZ NULL,
+      CONSTRAINT cobros_sin_caja_asignacion_check CHECK ((caja_id IS NULL) = (asignado_en IS NULL))
+    )
+  `
+  await sql`
+    CREATE INDEX IF NOT EXISTS cobros_sin_caja_pendientes_idx
+      ON soda_master.cobros_sin_caja (created_at)
+      WHERE caja_id IS NULL
   `
   _cajaReady = true
 }
@@ -4493,6 +4517,8 @@ export const db = {
     dividido_en?: number
     efectivo_recibido?: number | null
     referencia?: string | null
+    /** Sesión 29 (W6b): efectivo con la caja cerrada. Solo con `efectivo`; el servidor comprueba que no haya caja abierta. */
+    sin_caja?: { motivo: MotivoSinCaja } | null
     usuario: { id: string; nombre: string; rol?: string | null }
   }) {
     await ensureMesasSchema()
@@ -4509,6 +4535,13 @@ export const db = {
     const referenciaPago = (input.referencia ?? '').trim() || null
     if (metodo === 'wibo') {
       if (!referenciaPago) throw new ErrorCobro('REFERENCIA_REQUERIDA')
+      await ensureAuditoriaAdminTable()
+    }
+    // Sesión 29 (W6b): cobro en efectivo «sin caja» (emergencia con la caja cerrada).
+    if (input.sin_caja) {
+      if (metodo !== 'efectivo' || !(MOTIVOS_SIN_CAJA as readonly string[]).includes(input.sin_caja.motivo)) {
+        throw new ErrorCobro('SIN_CAJA_INVALIDO')
+      }
       await ensureAuditoriaAdminTable()
     }
     const divididoEn = Math.max(Math.floor(Number(input.dividido_en) || 1), 1)
@@ -4668,11 +4701,16 @@ export const db = {
       }
     }
     const mueveCaja = metodoMueveCaja(metodo) && calc.totalAPagar > 0
+    // W6b: sin dinero que entre al cajón (total 0) no hay nada que dejar «sin caja»: el cobro es el normal.
+    const sinCaja = mueveCaja && !!input.sin_caja
 
     // ── 5) Transacción ──
     const pagoId = crypto.randomUUID()
     const O = ordenId
     const consultas: any[] = []
+    // W6b: el cobro sin caja y la apertura de caja se serializan con el mismo candado (dentro de esta transacción), así
+    // nunca queda un pendiente con una caja abierta: quien llega segundo ve lo que el primero confirmó.
+    if (sinCaja) consultas.push(sql`SELECT pg_advisory_xact_lock(${LOCK_CAJA}::bigint)`)
     // a) bloqueo de la orden: los cobros concurrentes se serializan aquí
     consultas.push(sql`SELECT id FROM soda_master.ordenes WHERE id = ${O}::uuid FOR UPDATE`)
     // b) el estado de la orden sigue siendo cobrable
@@ -4702,8 +4740,17 @@ export const db = {
         'ORDEN_CAMBIO'
       )
     `)
+    // d0) W6b: el cobro sin caja solo vale con la caja cerrada (no esconde efectivo de un arqueo en curso)
+    if (sinCaja) {
+      consultas.push(sql`
+        SELECT soda_master.assert_cobro(
+          NOT EXISTS (SELECT 1 FROM soda_master.cajas WHERE estado = 'abierta'),
+          'CAJA_ABIERTA'
+        )
+      `)
+    }
     // d) efectivo: tiene que haber caja abierta (la bloquea mientras dura el cobro)
-    if (mueveCaja) {
+    if (mueveCaja && !sinCaja) {
       consultas.push(sql`
         SELECT soda_master.assert_cobro(
           (SELECT COUNT(*) FROM (
@@ -4732,6 +4779,22 @@ export const db = {
                 'cobro_wibo', 'pago', ${pagoId}::uuid,
                 jsonb_build_object('orden_id', ${O}::uuid, 'pago_id', ${pagoId}::uuid,
                                    'monto', ${calc.total}::numeric, 'referencia', ${referenciaPago}::text))
+      `)
+    }
+    // e3) W6b: el efectivo queda pendiente de la próxima caja y el cobro en la auditoría, en la misma transacción
+    if (sinCaja) {
+      consultas.push(sql`
+        INSERT INTO soda_master.cobros_sin_caja (pago_id, efectivo_recibido, vuelto, motivo)
+        VALUES (${pagoId}::uuid, ${efectivoRecibido}, ${vuelto ?? 0}, ${input.sin_caja!.motivo})
+      `)
+      consultas.push(sql`
+        INSERT INTO soda_master.auditoria_admin
+          (usuario_id, usuario_nombre, usuario_rol, accion, entidad, entidad_id, detalles)
+        VALUES (${input.usuario.id}::uuid, ${input.usuario.nombre}, ${input.usuario.rol ?? null},
+                'cobro_sin_caja', 'pago', ${pagoId}::uuid,
+                jsonb_build_object('orden_id', ${O}::uuid, 'pago_id', ${pagoId}::uuid,
+                                   'monto_neto', ${efectivoRecibido - (vuelto ?? 0)}::numeric,
+                                   'motivo', ${input.sin_caja!.motivo}::text))
       `)
     }
     // f) reclamo de las líneas completas: si otro cobro ya las tomó, aborta todo
@@ -4798,8 +4861,8 @@ export const db = {
           SELECT 1 FROM soda_master.items_orden WHERE orden_id = ${O}::uuid AND pagado = FALSE
         )
     `)
-    // i) caja: entra TODO lo recibido (monto + propina + vuelto) y el vuelto sale
-    if (mueveCaja) {
+    // i) caja: entra TODO lo recibido (monto + propina + vuelto) y el vuelto sale (sin caja: lo hará la apertura)
+    if (mueveCaja && !sinCaja) {
       consultas.push(sql`
         INSERT INTO soda_master.movimientos_caja
           (caja_id, tipo, monto, pago_id, usuario_id, usuario_nombre, descripcion)
@@ -4847,6 +4910,7 @@ export const db = {
     }
     return {
       ...pago,
+      ...(sinCaja ? { sin_caja: true } : {}),
       orden_cerrada: fila.orden_estado === 'pagado',
       items_pagados: lineasEnteras.length + cortes.length,
       total_a_pagar: calc.totalAPagar,
@@ -7920,43 +7984,153 @@ export const db = {
     }
   },
 
+  /**
+   * Cobros en efectivo hechos con la caja cerrada que esperan a la próxima caja (sesión 29, W6b). Con una caja abierta
+   * siempre es vacío (la apertura los asigna en su misma transacción).
+   */
+  async getCobrosSinCaja(): Promise<ResumenSinCaja> {
+    await ensureCajaSchema()
+    const sql = getSql()
+    const filas = (await sql`
+      SELECT s.pago_id, (s.efectivo_recibido - s.vuelto) AS monto_neto, s.motivo, s.created_at,
+             p.cobrado_por_nombre,
+             COALESCE(m.nombre, 'Mesa ' || m.numero::text) AS mesa_nombre
+      FROM soda_master.cobros_sin_caja s
+      LEFT JOIN soda_master.pagos p ON p.id = s.pago_id
+      LEFT JOIN soda_master.ordenes o ON o.id = p.orden_id
+      LEFT JOIN soda_master.mesas m ON m.id = o.mesa_id
+      WHERE s.caja_id IS NULL
+      ORDER BY s.created_at ASC
+    `) as any[]
+    const items = filas.map((f) => ({
+      pago_id: String(f.pago_id),
+      monto_neto: Number(f.monto_neto) || 0,
+      motivo: f.motivo as MotivoSinCaja,
+      created_at: new Date(f.created_at).toISOString(),
+      cobrado_por_nombre: f.cobrado_por_nombre ?? null,
+      mesa_nombre: f.mesa_nombre ?? null,
+    }))
+    return {
+      cantidad: items.length,
+      monto_neto: items.reduce((t, i) => t + i.monto_neto, 0),
+      desde: items[0]?.created_at ?? null,
+      items,
+    }
+  },
+
+  /**
+   * Abre la caja en UNA transacción (antes eran tres `await` sueltos). Sesión 29 (W6b): la misma transacción asigna a
+   * la caja nueva los cobros en efectivo pendientes de la caja cerrada (`cobros_sin_caja`): crea sus movimientos
+   * `venta_efectivo` y `vuelto` (suben el esperado) y deja una entrada en la auditoría. Con pendientes exige
+   * `confirmar_sin_caja` = el efectivo neto que la pantalla mostró (409 `SIN_CAJA_REQUERIDO` si falta, 409
+   * `SIN_CAJA_CAMBIO` si cambió mientras tanto): el fondo inicial NO debe incluir ese dinero.
+   */
   async abrirCaja(input: {
     usuario_id: string
     usuario_nombre: string
+    usuario_rol?: string | null
     fondo_inicial: number
     notas?: string | null
+    confirmar_sin_caja?: number | null
   }): Promise<any> {
     await ensureCajaSchema()
+    await ensureAuditoriaAdminTable()
     const sql = getSql()
-    // No permitimos abrir una caja si ya hay una abierta — el índice
-    // único `cajas_solo_una_abierta` lo enforza, pero damos un error
-    // con mensaje claro antes de que choque.
-    const abierta = await this.getCajaAbierta()
-    if (abierta) {
-      const err: any = new Error('Ya hay una caja abierta. Ciérrala antes de abrir otra.')
-      err.code = 'CAJA_YA_ABIERTA'
-      throw err
-    }
     const fondo = Number(input.fondo_inicial)
     if (!Number.isFinite(fondo) || fondo < 0) {
       throw new Error('fondo_inicial inválido')
     }
-    const inserted = (await sql`
-      INSERT INTO soda_master.cajas
-        (usuario_apertura_id, usuario_apertura_nombre, fondo_inicial, notas, estado)
-      VALUES
-        (${input.usuario_id}::uuid, ${input.usuario_nombre}, ${fondo}, ${input.notas ?? null}, 'abierta')
-      RETURNING *
-    `) as any[]
-    const caja = inserted[0]
-    await sql`
-      INSERT INTO soda_master.movimientos_caja
-        (caja_id, tipo, monto, usuario_id, usuario_nombre, descripcion)
-      VALUES
-        (${caja.id}::uuid, 'apertura', ${fondo}, ${input.usuario_id}::uuid,
-         ${input.usuario_nombre}, ${'Fondo inicial al abrir caja'})
-    `
-    return caja
+    const lanzar = (code: string, message: string, extra?: Record<string, unknown>): never => {
+      const err: any = new Error(message)
+      err.code = code
+      if (extra) err.detalle = extra
+      throw err
+    }
+    // Lectura previa: da el mensaje con las cifras. La transacción repite las verificaciones con el candado.
+    const abierta = await this.getCajaAbierta()
+    if (abierta) lanzar('CAJA_YA_ABIERTA', 'Ya hay una caja abierta. Ciérrala antes de abrir otra.')
+    const pendientes = await this.getCobrosSinCaja()
+    const confirmar = input.confirmar_sin_caja ?? null
+    if (pendientes.cantidad > 0 && confirmar === null) {
+      lanzar(
+        'SIN_CAJA_REQUERIDO',
+        `Hay ${pendientes.cantidad} cobro(s) en efectivo sin caja por ${formatCurrency(pendientes.monto_neto)}: confírmalos para abrir la caja (el fondo no debe incluirlos).`,
+        { sin_caja: pendientes },
+      )
+    }
+    const cajaId = crypto.randomUUID()
+    const consultas: any[] = [
+      sql`SELECT pg_advisory_xact_lock(${LOCK_CAJA}::bigint)`,
+      sql`SELECT soda_master.assert_cobro(
+            NOT EXISTS (SELECT 1 FROM soda_master.cajas WHERE estado = 'abierta'), 'CAJA_YA_ABIERTA')`,
+      // lo que se confirmó es exactamente lo que se asigna (si no hay pendientes, solo vale 0 o nada)
+      sql`SELECT soda_master.assert_cobro(
+            COALESCE((SELECT SUM(efectivo_recibido - vuelto) FROM soda_master.cobros_sin_caja WHERE caja_id IS NULL), 0)
+              = ${confirmar ?? 0}::numeric, 'SIN_CAJA_CAMBIO')`,
+      sql`INSERT INTO soda_master.cajas
+            (id, usuario_apertura_id, usuario_apertura_nombre, fondo_inicial, notas, estado)
+          VALUES
+            (${cajaId}::uuid, ${input.usuario_id}::uuid, ${input.usuario_nombre}, ${fondo}, ${input.notas ?? null}, 'abierta')`,
+      sql`INSERT INTO soda_master.movimientos_caja
+            (caja_id, tipo, monto, usuario_id, usuario_nombre, descripcion)
+          VALUES
+            (${cajaId}::uuid, 'apertura', ${fondo}, ${input.usuario_id}::uuid,
+             ${input.usuario_nombre}, ${'Fondo inicial al abrir caja'})`,
+      // W6b: se asignan TODOS los pendientes (una sola vez: el UPDATE solo toma los que siguen sin caja)
+      sql`WITH asignados AS (
+            UPDATE soda_master.cobros_sin_caja
+            SET caja_id = ${cajaId}::uuid, asignado_en = now()
+            WHERE caja_id IS NULL
+            RETURNING pago_id, efectivo_recibido, vuelto, created_at
+          ),
+          entradas AS (
+            INSERT INTO soda_master.movimientos_caja
+              (caja_id, tipo, monto, pago_id, usuario_id, usuario_nombre, descripcion)
+            SELECT ${cajaId}::uuid, 'venta_efectivo', a.efectivo_recibido, a.pago_id,
+                   p.cobrado_por, p.cobrado_por_nombre,
+                   'Cobro sin caja del ' || to_char(a.created_at AT TIME ZONE 'America/Santiago', 'DD-MM-YYYY HH24:MI')
+            FROM asignados a LEFT JOIN soda_master.pagos p ON p.id = a.pago_id
+            RETURNING id
+          )
+          INSERT INTO soda_master.movimientos_caja
+            (caja_id, tipo, monto, pago_id, usuario_id, usuario_nombre, descripcion)
+          SELECT ${cajaId}::uuid, 'vuelto', a.vuelto, a.pago_id,
+                 p.cobrado_por, p.cobrado_por_nombre, 'Vuelto de un cobro sin caja'
+          FROM asignados a LEFT JOIN soda_master.pagos p ON p.id = a.pago_id
+          WHERE a.vuelto > 0`,
+      sql`INSERT INTO soda_master.auditoria_admin
+            (usuario_id, usuario_nombre, usuario_rol, accion, entidad, entidad_id, detalles)
+          SELECT ${input.usuario_id}::uuid, ${input.usuario_nombre}, ${input.usuario_rol ?? null},
+                 'caja_asigna_sin_caja', 'caja', ${cajaId}::uuid,
+                 jsonb_build_object('cantidad', COUNT(*), 'monto_neto', SUM(efectivo_recibido - vuelto),
+                                    'pagos', jsonb_agg(pago_id))
+          FROM soda_master.cobros_sin_caja WHERE caja_id = ${cajaId}::uuid
+          HAVING COUNT(*) > 0`,
+      sql`SELECT c.*,
+                 (SELECT COUNT(*) FROM soda_master.cobros_sin_caja WHERE caja_id = ${cajaId}::uuid)::int AS sin_caja_n,
+                 (SELECT COALESCE(SUM(efectivo_recibido - vuelto), 0) FROM soda_master.cobros_sin_caja WHERE caja_id = ${cajaId}::uuid)::numeric AS sin_caja_neto
+          FROM soda_master.cajas c WHERE c.id = ${cajaId}::uuid`,
+    ]
+    let resultados: any[][]
+    try {
+      resultados = (await sql.transaction(consultas)) as any[][]
+    } catch (err: any) {
+      const texto = `${err?.message ?? ''} ${err?.code ?? ''}`
+      if (texto.includes('CAJA_YA_ABIERTA') || err?.code === '23505') {
+        lanzar('CAJA_YA_ABIERTA', 'Ya hay una caja abierta. Ciérrala antes de abrir otra.')
+      }
+      if (texto.includes('SIN_CAJA_CAMBIO')) {
+        const ahora = await this.getCobrosSinCaja()
+        lanzar(
+          'SIN_CAJA_CAMBIO',
+          `Los cobros sin caja cambiaron mientras abrías (ahora ${ahora.cantidad} por ${formatCurrency(ahora.monto_neto)}). Revísalos y confírmalos de nuevo.`,
+          { sin_caja: ahora },
+        )
+      }
+      throw err
+    }
+    const { sin_caja_n, sin_caja_neto, ...caja } = resultados[resultados.length - 1][0]
+    return { ...caja, sin_caja_asignado: { cantidad: Number(sin_caja_n) || 0, monto_neto: Number(sin_caja_neto) || 0 } }
   },
 
   async registrarMovimientoCaja(input: {

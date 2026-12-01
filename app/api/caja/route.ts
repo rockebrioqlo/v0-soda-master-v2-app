@@ -13,7 +13,8 @@ export async function GET(request: Request) {
     if (!s.ok) return s.respuesta
     const caja = await db.getCajaAbierta()
     if (!caja) {
-      return Response.json({ abierta: false })
+      // Sesión 29 (W6b): con la caja cerrada se informa lo cobrado en efectivo sin caja que espera a la próxima.
+      return Response.json({ abierta: false, sin_caja: await db.getCobrosSinCaja() })
     }
     const detalle = await db.getCajaConResumen(caja.id)
     return Response.json({ abierta: true, ...detalle })
@@ -36,12 +37,18 @@ export async function POST(request: Request) {
       usuario_nombre: s.usuario.nombre,
       fondo_inicial: parsed.datos.fondo_inicial,
       notas: parsed.datos.notas || null,
+      usuario_rol: s.usuario.rol,
+      confirmar_sin_caja: parsed.datos.confirmar_sin_caja ?? null,
     })
     return Response.json(caja, { status: 201 })
   } catch (error: any) {
     console.error('POST /api/caja error:', error)
     if (error?.code === 'CAJA_YA_ABIERTA') {
       return Response.json({ error: error.message }, { status: 409 })
+    }
+    // W6b: hay cobros en efectivo sin caja que la apertura debe confirmar (o cambiaron mientras tanto).
+    if (error?.code === 'SIN_CAJA_REQUERIDO' || error?.code === 'SIN_CAJA_CAMBIO') {
+      return Response.json({ error: error.message, codigo: error.code, ...(error.detalle ?? {}) }, { status: 409 })
     }
     return Response.json({ error: error?.message || 'Error en servidor' }, { status: 500 })
   }

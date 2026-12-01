@@ -42,8 +42,9 @@ import {
   METODOS_PAGO_PERDIDA,
   etiquetaMetodo,
 } from '@/lib/metodos-pago'
-import { armarPayloadCobro, motivoCobroNoConfirmable } from '@/lib/cobro-cliente'
+import { CODIGOS_COBRO_REVISAR_CAJA, armarPayloadCobro, motivoCobroNoConfirmable } from '@/lib/cobro-cliente'
 import { PanelMetodoPago } from '@/components/cobro/panel-metodo-pago'
+import { useEstadoCaja } from '@/components/cobro/use-estado-caja'
 import { calcularCobro, repartirCuotas, type ConfigCobro } from '@/lib/cobro'
 import { PrintPreviewDialog } from '@/components/print-preview-dialog'
 import {
@@ -84,6 +85,10 @@ export function PagosPage() {
 
   // State for payment
   const [metodoPago, setMetodoPago] = useState<MetodoPago>('efectivo')
+  // Sesión 29 (W6b): con la caja cerrada el efectivo se cobra «sin caja», con la confirmación del cajero.
+  const caja = useEstadoCaja(true)
+  const efectivoSinCaja = metodoPago === 'efectivo' && caja.cajaAbierta === false
+  const reglaSinCaja = { requerido: efectivoSinCaja, confirmado: caja.confirmado }
   const [propinaTipo, setPropinaTipo] = useState<'porcentaje' | 'monto'>('porcentaje')
   const [propinaValor, setPropinaValor] = useState('10')
   const [dividirCuenta, setDividirCuenta] = useState(false)
@@ -943,6 +948,7 @@ export function PagosPage() {
       referencia: referenciaPago,
       efectivoRecibido: efectivoRecibidoNum,
       totalAPagar,
+      sinCaja: reglaSinCaja,
     })
     if (motivoNoConfirmable) {
       showToast(motivoNoConfirmable, 'error')
@@ -968,6 +974,7 @@ export function PagosPage() {
         referencia: referenciaPago,
         itemOrdenIds: modoPago === 'parcial' ? Array.from(itemsSeleccionados) : undefined,
         itemPartials: modoPago === 'parcial' ? pendingPartialPay : null,
+        sinCaja: efectivoSinCaja ? { motivo: caja.motivo } : null,
       })
       // Congelamos la boleta ANTES de dispatch (después los items quedan
       // marcados pagados y `ticketDataBoleta` mostraría 0 items).
@@ -978,6 +985,11 @@ export function PagosPage() {
       // C9: cobro hecho; el efectivo recibido ya no aplica (evita el "Vuelto" residual con total $0)
       setEfectivoRecibido('')
       setReferenciaPago('')
+      if (efectivoSinCaja) {
+        // cada cobro sin caja se confirma por separado; se refresca lo que espera a la próxima caja
+        caja.reiniciarConfirmacion()
+        void caja.revisar()
+      }
       if (ticketSnapshot) setBoletaSnapshot(ticketSnapshot)
 
       // El servidor marca los items cobrados como pagados y, si ya no quedan
@@ -1037,6 +1049,11 @@ export function PagosPage() {
       setShowBoletaDialog(true)
     } catch (error: any) {
       showToast(error?.message || 'Error al registrar pago', 'error')
+      if (CODIGOS_COBRO_REVISAR_CAJA.includes(error?.codigo)) {
+        // La caja se abrió o se cerró mientras tanto: se vuelve a leer y se pide confirmar de nuevo.
+        caja.reiniciarConfirmacion()
+        void caja.revisar()
+      }
       // 409: la orden cambió o ya se cobró (otra tablet, otra pestaña). Se
       // vuelve a traer el estado real para que la pantalla muestre lo mismo
       // que el servidor.
@@ -1970,6 +1987,14 @@ export function PagosPage() {
                   efectivoRecibido={efectivoRecibido}
                   onEfectivoRecibido={setEfectivoRecibido}
                   totalAPagar={totalAPagar}
+                  cajaAbierta={caja.cajaAbierta}
+                  sinCaja={{
+                    confirmado: caja.confirmado,
+                    onConfirmado: caja.setConfirmado,
+                    motivo: caja.motivo,
+                    onMotivo: caja.setMotivo,
+                    pendientes: caja.pendientes,
+                  }}
                 />
               </CardContent>
             </Card>
@@ -2010,6 +2035,7 @@ export function PagosPage() {
                   referencia: referenciaPago,
                   efectivoRecibido: efectivoRecibidoNum,
                   totalAPagar,
+                  sinCaja: reglaSinCaja,
                 }) !== null
               }
             >

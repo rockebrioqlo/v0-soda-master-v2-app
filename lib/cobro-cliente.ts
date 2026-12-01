@@ -11,6 +11,7 @@ import {
   type MetodoPago,
 } from '@/lib/metodos-pago'
 import type { PropinaCobro } from '@/lib/cobro'
+import type { MotivoSinCaja } from '@/lib/cobro-sin-caja'
 
 /** Roles (principal o adicionales) que ven los botones de cobro. El servidor lo vuelve a comprobar con los roles de la sesión. */
 export const ROLES_COBRO_PANTALLA: readonly string[] = ['cajero', 'administrador', 'admin']
@@ -44,9 +45,14 @@ export function motivoCobroNoConfirmable(d: {
   referencia: string
   efectivoRecibido: number
   totalAPagar: number
+  /** Sesión 29 (W6b): con la caja cerrada el efectivo es un cobro sin caja y exige la confirmación del cajero. */
+  sinCaja?: { requerido: boolean; confirmado: boolean }
 }): string | null {
   const ref = (d.referencia || '').trim()
   if (d.metodo === 'efectivo') {
+    if (d.sinCaja?.requerido && !d.sinCaja.confirmado) {
+      return 'La caja está cerrada: confirma el cobro en efectivo sin caja'
+    }
     if (d.efectivoRecibido < Math.ceil(d.totalAPagar)) {
       return d.efectivoRecibido > 0
         ? 'El efectivo recibido es menor que el total a pagar'
@@ -82,6 +88,8 @@ export function armarPayloadCobro(d: {
   itemOrdenIds?: readonly string[]
   /** Solo para un cobro parcial: parte de una línea (1 de 2). */
   itemPartials?: ReadonlyArray<{ id: string; cantidad: number }> | null
+  /** Sesión 29 (W6b): solo con efectivo y la caja cerrada, ya confirmado por el cajero. */
+  sinCaja?: { motivo: MotivoSinCaja } | null
 }): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     orden_id: d.ordenId,
@@ -94,6 +102,7 @@ export function armarPayloadCobro(d: {
   if ((METODOS_SIN_EFECTIVO as readonly string[]).includes(d.metodo)) {
     payload.referencia = (d.referencia || '').trim() || null
   }
+  if (d.metodo === 'efectivo' && d.sinCaja) payload.sin_caja = { motivo: d.sinCaja.motivo }
   if (d.itemOrdenIds) {
     payload.item_orden_ids = Array.from(d.itemOrdenIds)
     if (d.itemPartials && d.itemPartials.length > 0) payload.item_partials = d.itemPartials
@@ -108,6 +117,9 @@ export const CODIGOS_COBRO_RECARGAR: readonly string[] = [
   'ITEMS_YA_PAGADOS',
   'ORDEN_YA_PAGADA',
 ]
+
+/** Códigos tras los cuales hay que volver a leer el estado de la caja (se abrió o se cerró mientras tanto). */
+export const CODIGOS_COBRO_REVISAR_CAJA: readonly string[] = ['CAJA_CERRADA', 'CAJA_ABIERTA']
 
 /** Códigos que significan "esto ya estaba cobrado" (otra pestaña, o un reintento cuyo primer intento sí llegó). */
 export const CODIGOS_COBRO_YA_PAGADO: readonly string[] = ['ORDEN_YA_PAGADA', 'ITEMS_YA_PAGADOS']

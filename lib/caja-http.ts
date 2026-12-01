@@ -14,6 +14,8 @@ export const CajaAbrirSchema = z
   .object({
     fondo_inicial: pesos,
     notas: notas(500),
+    // Sesión 29 (W6b): el efectivo neto de los cobros sin caja que la pantalla mostró (obligatorio si hay pendientes).
+    confirmar_sin_caja: pesos.nullish(),
   })
   .strict()
 

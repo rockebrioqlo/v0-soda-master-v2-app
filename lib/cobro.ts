@@ -230,6 +230,19 @@ export const ERRORES_COBRO: Record<string, { status: number; mensaje: string }> 
     status: 409,
     mensaje: 'No hay caja abierta. Abre la caja para cobrar en efectivo (o cobra con otro método).',
   },
+  // Sesión 29 (W6b): efectivo con la caja cerrada (cobro «sin caja»).
+  CAJA_ABIERTA: {
+    status: 409,
+    mensaje: 'Ya hay una caja abierta: cobra en efectivo normalmente (el cobro sin caja es solo con la caja cerrada).',
+  },
+  SIN_CAJA_INVALIDO: {
+    status: 400,
+    mensaje: 'El cobro sin caja solo aplica al efectivo.',
+  },
+  SIN_CAJA_NO_PERMITIDO: {
+    status: 403,
+    mensaje: 'No tienes permiso para cobrar en efectivo sin caja.',
+  },
   // Sesión 27 (W2): métodos transferencia, tarjeta manual y pagado con Wibo.
   REFERENCIA_REQUERIDA: {
     status: 400,
