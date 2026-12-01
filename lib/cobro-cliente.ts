@@ -13,16 +13,11 @@ import {
 import type { PropinaCobro } from '@/lib/cobro'
 import type { MotivoSinCaja } from '@/lib/cobro-sin-caja'
 
-/** Roles (principal o adicionales) que ven los botones de cobro. El servidor lo vuelve a comprobar con los roles de la sesión. */
-export const ROLES_COBRO_PANTALLA: readonly string[] = ['cajero', 'administrador', 'admin']
-
-export function puedeCobrarEnPantalla(
-  rol: string | null | undefined,
-  rolesAdicionales?: readonly string[] | null,
-): boolean {
-  const roles = [rol, ...(rolesAdicionales ?? [])]
-  return roles.some((r) => !!r && ROLES_COBRO_PANTALLA.includes(r))
-}
+/**
+ * Sesión 29: los botones de cobro los ve quien tiene el permiso `cobrar` (`tienePermiso('cobrar')` del contexto;
+ * por defecto admin y cajero). El servidor lo vuelve a comprobar con los permisos de la sesión.
+ */
+export const PERMISO_COBRO_PANTALLA = 'cobrar' as const
 
 /**
  * Número escrito a la chilena ("20.000", "20000", "20 000", "$20.000"): se queda solo con los dígitos.

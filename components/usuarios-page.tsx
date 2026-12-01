@@ -32,10 +32,20 @@ import {
 } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 import { getRolLabel } from '@/lib/helpers'
-import { Plus, Edit, Trash2, UserCheck, UserX, Shield, KeyRound, Ban, LockOpen } from 'lucide-react'
+import { Plus, Edit, Trash2, UserCheck, UserX, Shield, KeyRound, Ban, LockOpen, ListChecks } from 'lucide-react'
 import { enPausaPorLimite } from '@/lib/pausa-limite'
 import { showToast } from '@/components/toast'
 import { Usuario, Rol, PermisosDescuento } from '@/lib/types'
+import {
+  ETIQUETAS_PERMISO,
+  PERMISOS,
+  PERMISOS_ACCION,
+  PERMISOS_MENU,
+  esRolAdmin,
+  permisoDeTemporal,
+  permisosPermanentes,
+  type Permiso,
+} from '@/lib/permisos-api'
 
 export function UsuariosPage() {
   const {
@@ -48,6 +58,7 @@ export function UsuariosPage() {
     otorgarPermisoEspecialApi,
     revocarPermisoEspecialApi,
     recargarUsuarios,
+    guardarPermisosUsuarioApi,
   } = useApp()
   const { usuarios, permisosDescuento, usuarioActual } = state
   const esAdmin = usuarioActual?.rol === 'admin' || usuarioActual?.rol === 'administrador'
@@ -237,6 +248,41 @@ export function UsuariosPage() {
     }
   }
 
+  // ─── Permisos por usuario (sesión 29): ticks de menús y acciones ──────────
+  // El admin marca qué ve y qué puede hacer cada persona. Sin personalizar, rige "según su rol". Un admin
+  // tiene todos y no se edita (el servidor responde 409). Rige sin que la persona vuelva a ingresar.
+  const [usuarioTicks, setUsuarioTicks] = useState<Usuario | null>(null)
+  const [ticksSel, setTicksSel] = useState<Permiso[]>([])
+  const [ticksGuardando, setTicksGuardando] = useState(false)
+
+  const abrirTicks = (usuario: Usuario) => {
+    setUsuarioTicks(usuario)
+    setTicksSel(permisosPermanentes(usuario))
+  }
+
+  const alternarTick = (p: Permiso) => {
+    setTicksSel((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : PERMISOS.filter((x) => x === p || prev.includes(x))))
+  }
+
+  const guardarTicks = async (restablecer: boolean) => {
+    if (!usuarioTicks) return
+    setTicksGuardando(true)
+    try {
+      await guardarPermisosUsuarioApi(usuarioTicks.id, restablecer ? null : ticksSel)
+      showToast(
+        restablecer
+          ? `Permisos de ${usuarioTicks.nombre} restablecidos según su rol`
+          : `Permisos de ${usuarioTicks.nombre} guardados`,
+        'success',
+      )
+      setUsuarioTicks(null)
+    } catch (error: any) {
+      showToast(error?.message || 'Error al guardar los permisos', 'error')
+    } finally {
+      setTicksGuardando(false)
+    }
+  }
+
   // Permisos especiales (delegaciones temporales del admin a otros
   // usuarios, p. ej. permitir a un cajero abrir mesa cuando no hay
   // mesero). Se gestiona por usuario, con un dialog dedicado.
@@ -245,6 +291,7 @@ export function UsuariosPage() {
   const [permEspList, setPermEspList] = useState<any[]>([])
   const [permEspLoading, setPermEspLoading] = useState(false)
   const [permEspHoras, setPermEspHoras] = useState(4)
+  const [permEspTipo, setPermEspTipo] = useState<Permiso>('comandas.abrir_mesa')
   const [permEspMotivo, setPermEspMotivo] = useState('')
   const [permEspGuardando, setPermEspGuardando] = useState(false)
 
@@ -267,6 +314,7 @@ export function UsuariosPage() {
     setUsuarioPermEsp(usuario)
     setShowPermEspDialog(true)
     setPermEspHoras(4)
+    setPermEspTipo('comandas.abrir_mesa')
     setPermEspMotivo('')
     await cargarPermEsp(usuario.id)
   }
@@ -286,12 +334,12 @@ export function UsuariosPage() {
       const validoHasta = new Date(Date.now() + permEspHoras * 60 * 60 * 1000)
       await otorgarPermisoEspecialApi({
         usuario_id: usuarioPermEsp.id,
-        tipo: 'apertura_mesa',
+        tipo: permEspTipo,
         valido_hasta: validoHasta.toISOString(),
         motivo: permEspMotivo || null,
       })
       showToast(
-        `Permiso otorgado a ${usuarioPermEsp.nombre} por ${permEspHoras}h`,
+        `«${ETIQUETAS_PERMISO[permEspTipo].nombre}» otorgado a ${usuarioPermEsp.nombre} por ${permEspHoras} h`,
         'success',
       )
       setPermEspMotivo('')
@@ -343,7 +391,7 @@ export function UsuariosPage() {
               }}
             >
               <Shield className="mr-2 h-4 w-4" />
-              Permisos
+              Descuentos por rol
             </Button>
             <Button onClick={handleOpenNew} className="bg-amber-500 text-zinc-900 hover:bg-amber-400">
               <Plus className="mr-2 h-4 w-4" />
@@ -391,6 +439,11 @@ export function UsuariosPage() {
                           <Badge className={cn('text-white', getRolBadgeColor(usuario.rol))}>
                             {getRolLabel(usuario.rol)}
                           </Badge>
+                          {usuario.permisos && !esRolAdmin(usuario.rol, usuario.roles_adicionales) && (
+                            <Badge variant="outline" className="text-xs" title="Permisos marcados a mano (no los de su rol)">
+                              Permisos personalizados
+                            </Badge>
+                          )}
                           {(usuario.roles_adicionales || []).map((r) => (
                             <Badge
                               key={r}
@@ -441,13 +494,25 @@ export function UsuariosPage() {
                                 Desbloquear
                               </Button>
                             )}
+                          {esAdmin && !esRolAdmin(usuario.rol, usuario.roles_adicionales) && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Permisos de ${usuario.nombre}`}
+                              title="Permisos: menús y acciones"
+                              onClick={() => abrirTicks(usuario)}
+                            >
+                              <ListChecks className="h-4 w-4 text-sky-400" />
+                            </Button>
+                          )}
                           {esAdmin &&
                             usuario.rol !== 'admin' &&
                             usuario.rol !== 'administrador' && (
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                title="Permisos especiales"
+                                aria-label={`Permisos temporales de ${usuario.nombre}`}
+                                title="Permisos temporales"
                                 onClick={() => abrirPermEsp(usuario)}
                               >
                                 <KeyRound className="h-4 w-4 text-amber-500" />
@@ -596,62 +661,8 @@ export function UsuariosPage() {
                 </Select>
               </div>
 
-              {/* Roles adicionales permanentes: sólo aplica si el rol
-                  principal NO es admin (admin ya puede todo) y sólo el
-                  admin puede modificarlos. */}
-              {!(formData.rol === 'administrador' || formData.rol === 'admin') && (
-                <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-medium text-foreground">
-                        Roles adicionales permanentes
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        Multi-rol sin vencimiento. Ej: cocinero que también
-                        atiende como mesero, o mesero que cobra cuando no hay
-                        cajero. Distinto de los permisos especiales temporales.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(['mesero', 'cocina', 'bar', 'cajero'] as Rol[])
-                      .filter((r) => r !== formData.rol)
-                      .map((r) => {
-                        const checked = formData.rolesAdicionales.includes(r)
-                        return (
-                          <label
-                            key={r}
-                            className={cn(
-                              'flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/40 p-2 text-sm',
-                              !esAdmin && 'cursor-not-allowed opacity-60',
-                            )}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              disabled={!esAdmin}
-                              onChange={() => {
-                                if (!esAdmin) return
-                                const next = checked
-                                  ? formData.rolesAdicionales.filter((x) => x !== r)
-                                  : [...formData.rolesAdicionales, r]
-                                setFormData({ ...formData, rolesAdicionales: next })
-                              }}
-                            />
-                            <span className="font-medium text-foreground">
-                              {getRolLabel(r)}
-                            </span>
-                          </label>
-                        )
-                      })}
-                  </div>
-                  {!esAdmin && (
-                    <p className="text-xs text-amber-500">
-                      Solo el administrador puede modificar los roles adicionales.
-                    </p>
-                  )}
-                </div>
-              )}
+              {/* Sesión 29: los roles adicionales se reemplazaron por los ticks de permisos (botón «Permisos» de cada
+                  usuario). Lo que ya tuviera guardado se conserva y suma a sus permisos "según rol". */}
 
               <div className="flex items-center justify-between rounded-lg bg-muted p-4">
                 <span className="text-sm text-foreground">Usuario Activo</span>
@@ -748,12 +759,79 @@ export function UsuariosPage() {
         {/* Permisos especiales (delegación temporal). El admin puede dar
             a cajeros (u otros roles) capacidades que normalmente no
             tienen, con vigencia limitada en horas. */}
+        {/* Sesión 29: permisos por usuario (ticks). */}
+        <Dialog open={!!usuarioTicks} onOpenChange={(abierto) => !abierto && setUsuarioTicks(null)}>
+          <DialogContent className="max-h-[90vh] overflow-y-auto border-border bg-card sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="text-foreground">
+                Permisos de {usuarioTicks?.nombre}
+                {usuarioTicks && (
+                  <span className="ml-2 align-middle text-xs font-normal text-muted-foreground">
+                    {usuarioTicks.permisos ? 'Personalizados' : 'Según su rol (' + getRolLabel(usuarioTicks.rol) + ')'}
+                  </span>
+                )}
+              </DialogTitle>
+            </DialogHeader>
+            <p className="text-sm text-muted-foreground">
+              Marca qué menús ve y qué puede hacer. Rige en su próxima acción, sin volver a ingresar. Usuarios,
+              Configuración y Finanzas son solo del administrador.
+            </p>
+            {([
+              ['Menús', PERMISOS_MENU],
+              ['Acciones', PERMISOS_ACCION],
+            ] as const).map(([titulo, lista]) => (
+              <fieldset key={titulo} className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+                <legend className="px-1 text-sm font-semibold text-foreground">{titulo}</legend>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {lista.map((p) => (
+                    <label
+                      key={p}
+                      className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-muted/40 p-2 text-sm"
+                    >
+                      <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={ticksSel.includes(p)}
+                        onChange={() => alternarTick(p)}
+                      />
+                      <span>
+                        <span className="block font-medium text-foreground">{ETIQUETAS_PERMISO[p].nombre}</span>
+                        <span className="block text-xs text-muted-foreground">{ETIQUETAS_PERMISO[p].detalle}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+            <DialogFooter className="flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={ticksGuardando || !usuarioTicks?.permisos}
+                onClick={() => guardarTicks(true)}
+                title={usuarioTicks?.permisos ? undefined : 'Ya está según su rol'}
+              >
+                Restablecer según rol
+              </Button>
+              <Button variant="outline" onClick={() => setUsuarioTicks(null)}>
+                Cancelar
+              </Button>
+              <Button
+                disabled={ticksGuardando}
+                onClick={() => guardarTicks(false)}
+                className="bg-amber-500 text-zinc-900 hover:bg-amber-400"
+              >
+                {ticksGuardando ? 'Guardando…' : 'Guardar'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         <Dialog open={showPermEspDialog} onOpenChange={setShowPermEspDialog}>
           <DialogContent className="max-h-[90vh] overflow-auto border-border bg-card sm:max-w-lg">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-foreground">
                 <KeyRound className="h-5 w-5 text-amber-500" />
-                Permisos especiales
+                Permisos temporales
                 {usuarioPermEsp && (
                   <span className="text-sm font-normal text-muted-foreground">
                     — {usuarioPermEsp.nombre}
@@ -766,13 +844,30 @@ export function UsuariosPage() {
               {/* Otorgar un nuevo permiso */}
               <div className="rounded-lg border border-border bg-muted/30 p-3">
                 <p className="mb-2 text-sm font-semibold text-foreground">
-                  Otorgar apertura de mesa
+                  Otorgar un permiso por un tiempo
                 </p>
                 <p className="mb-3 text-xs text-muted-foreground">
-                  Permite a este usuario abrir mesas (responsabilidad
-                  típica del mesero). Pasada la vigencia, el permiso se
-                  desactiva solo.
+                  Se suma a sus permisos marcados (p. ej. «Caja» hasta el cierre del turno). Pasada la vigencia,
+                  el permiso se desactiva solo.
                 </p>
+                <div className="mb-3 space-y-1">
+                  <label htmlFor="usuario-permiso-temporal" className="text-xs text-muted-foreground">
+                    Permiso
+                  </label>
+                  <Select value={permEspTipo} onValueChange={(v) => setPermEspTipo(v as Permiso)}>
+                    <SelectTrigger id="usuario-permiso-temporal" className="border-border bg-muted">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PERMISOS.map((p) => (
+                        <SelectItem key={p} value={p}>
+                          {(PERMISOS_MENU as readonly string[]).includes(p) ? 'Menú: ' : ''}
+                          {ETIQUETAS_PERMISO[p].nombre}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label htmlFor="usuario-vigencia-horas" className="text-xs text-muted-foreground">
@@ -842,9 +937,10 @@ export function UsuariosPage() {
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
                               <p className="font-semibold text-foreground">
-                                {p.tipo === 'apertura_mesa'
-                                  ? 'Apertura de mesa'
-                                  : p.tipo}
+                                {(() => {
+                                  const permiso = permisoDeTemporal(p.tipo)
+                                  return permiso ? ETIQUETAS_PERMISO[permiso].nombre : p.tipo
+                                })()}
                               </p>
                               <p className="text-xs text-muted-foreground">
                                 Vence{' '}

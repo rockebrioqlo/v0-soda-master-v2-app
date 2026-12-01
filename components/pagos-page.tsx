@@ -66,6 +66,7 @@ export function PagosPage() {
     crearCuentaPersonaApi,
     eliminarCuentaPersonaApi,
     asignarItemsACuentasApi,
+    tienePermiso,
   } = useApp()
   const { comandas, pagos, usuarios, usuarioActual, configuracion } = state
   const impuestoHabilitado = configuracion.impuesto_habilitado === true
@@ -357,21 +358,13 @@ export function PagosPage() {
   })()
   const vuelto = efectivoRecibidoNum - totalAPagar
 
-  // Sólo cajero/administrador pueden registrar el pago. También
-  // contemplamos roles adicionales permanentes (ej: un mesero al que
-  // el admin le configuró cajero como rol permanente).
-  const rolesUsuario: string[] = usuarioActual
-    ? [usuarioActual.rol, ...(usuarioActual.roles_adicionales || [])]
-    : []
-  const puedeCobrar = rolesUsuario.some((r) =>
-    ['cajero', 'administrador', 'admin'].includes(r),
-  )
+  // Sesión 29: registrar el pago exige el permiso `cobrar` (ticks o rol, más temporales). El servidor lo
+  // vuelve a comprobar.
+  const puedeCobrar = tienePermiso('cobrar')
 
-  // El registro de "perro muerto" (cliente que se fue sin pagar) es una
-  // operación sensible: deja constancia de pérdida monetaria. Sólo el
-  // administrador la autoriza (los roles adicionales NO suplen admin).
-  const esAdmin =
-    !!usuarioActual && ['administrador', 'admin'].includes(usuarioActual.rol)
+  // El registro de "perro muerto" (cliente que se fue sin pagar) deja constancia de pérdida monetaria: exige
+  // el permiso `perdidas.registrar` (sesión 29; por defecto solo el admin).
+  const puedeRegistrarPerdida = tienePermiso('perdidas.registrar')
 
   // Construye los items del ticket reutilizando `comandaToTicketItems` pero
   // limitándolo a los items que se van a cobrar en ESTE pago (en pagos
@@ -1082,8 +1075,8 @@ export function PagosPage() {
   // la libere a mano una vez se hayan ido los clientes.
   const handleRegistrarPerdida = async () => {
     if (!comandaAPagar || !usuarioActual) return
-    if (!esAdmin) {
-      showToast('Sólo el administrador puede registrar un perro muerto', 'error')
+    if (!puedeRegistrarPerdida) {
+      showToast('No tienes permiso para registrar un perro muerto', 'error')
       return
     }
     const motivo = motivoPerdida.trim()
@@ -2047,10 +2040,9 @@ export function PagosPage() {
               {formatCurrency(totalAPagar)}
             </Button>
 
-            {/* "Perro muerto": el cliente se fue sin pagar. Sólo el admin
-                puede autorizar esta operación. Deja registro en la tabla
-                `perdidas_comanda` y cierra la orden como 'perdida'. */}
-            {esAdmin && (
+            {/* "Perro muerto": el cliente se fue sin pagar. Exige el permiso `perdidas.registrar` (sesión 29; por
+                defecto solo el admin). Deja registro en `perdidas_comanda` y cierra la orden como 'perdida'. */}
+            {puedeRegistrarPerdida && (
               <Button
                 variant="outline"
                 className="w-full border-rose-700/60 py-4 text-sm font-semibold text-rose-400 hover:bg-rose-700/10"

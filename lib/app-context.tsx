@@ -16,6 +16,7 @@ import { showToast } from '@/components/toast'
 import { errorDeRespuesta } from '@/lib/api-error'
 import { enPausaPorLimite, registrarLimite, segundosDePausa } from '@/lib/pausa-limite'
 import { CABECERA_SONDEO } from '@/lib/sesion-reglas'
+import { PAGINA_DE_MENU, PAGINAS_SOLO_ADMIN, PERMISOS_MENU, esRolAdmin, permisosEfectivos, type Permiso } from '@/lib/permisos-api'
 import { MENSAJES_CIERRE, registrarMotivoCierre, esErrorDePin } from '@/lib/sesion-cliente'
 import { esFalloDeConexion, hayFalloDeConexion, MENSAJE_ERROR_CONEXION, type ResultadoCarga } from '@/lib/carga-inicial'
 
@@ -61,6 +62,13 @@ function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case 'SET_USUARIO':
       return { ...state, usuarioActual: action.payload }
+    case 'REFRESCAR_PERMISOS': {
+      const actual = state.usuarioActual
+      if (!actual) return state
+      const antes = actual.permisos_efectivos || []
+      const iguales = antes.length === action.payload.length && antes.every((p, i) => p === action.payload[i])
+      return iguales ? state : { ...state, usuarioActual: { ...actual, permisos_efectivos: action.payload } }
+    }
     case 'SET_MESAS':
       return { ...state, mesas: action.payload }
     case 'ADD_MESA':
@@ -135,6 +143,11 @@ function appReducer(state: AppState, action: AppAction): AppState {
             : state.usuarioActual,
       }
     }
+    case 'PERMISOS_USUARIO':
+      return {
+        ...state,
+        usuarios: state.usuarios.map((u) => (u.id === action.payload.id ? { ...u, permisos: action.payload.permisos } : u)),
+      }
     case 'DELETE_USUARIO':
       return { ...state, usuarios: state.usuarios.filter(u => u.id !== action.payload) }
     case 'ADD_PAGO':
@@ -196,6 +209,8 @@ interface AppContextType {
   login: (email: string, pin: string) => Promise<{ success: boolean; message: string }>
   logout: () => void
   hasPermission: (modulo: string) => boolean
+  /** Sesión 29: ¿el usuario de la sesión tiene ese permiso (menú o acción)? El admin, siempre. */
+  tienePermiso: (permiso: Permiso) => boolean
   isInitialized: boolean
   /** Sesión 15 (#26): mensaje si el arranque no pudo leer la base (red caída o 5xx); null si todo cargó. */
   initError: string | null
@@ -271,6 +286,8 @@ interface AppContextType {
     motivo?: string | null
   }) => Promise<any>
   revocarPermisoEspecialApi: (payload: { id: string }) => Promise<any>
+  /** Sesión 29: guarda los ticks de un usuario (null = restablecer según su rol). Solo admin. */
+  guardarPermisosUsuarioApi: (usuarioId: string, permisos: string[] | null) => Promise<void>
   // Cuentas por persona (división por productos persistida en BD)
   getCuentasPersonaApi: (ordenId: string) => Promise<any[]>
   crearCuentaPersonaApi: (payload: { orden_id: string; nombre?: string | null }) => Promise<any>
@@ -437,19 +454,32 @@ function mapOrdenToComanda(orden: any, mesas: any[]): any {
   }
 }
 
-const permisosModulo: Record<string, Rol[]> = {
-  dashboard: ['administrador', 'admin', 'cajero'],
-  mesas: ['administrador', 'admin', 'mesero', 'cajero'],
-  pos: ['administrador', 'admin', 'mesero', 'cajero'],
-  kds: ['administrador', 'admin', 'cocina', 'bar'],
-  inventario: ['administrador', 'admin'],
-  finanzas: ['administrador', 'admin'],
-  usuarios: ['administrador', 'admin'],
-  pagos: ['administrador', 'admin', 'cajero'],
-  caja: ['administrador', 'admin', 'cajero'],
-  mermas: ['administrador', 'admin', 'mesero', 'cocina', 'bar'],
-  reportes: ['administrador', 'admin', 'cajero'],
-  configuracion: ['administrador', 'admin'],
+/**
+ * Sesión 29: los menús salen de los permisos del usuario (lib/permisos-api.ts), no de una tabla por rol.
+ * Lo que rige lo calcula el servidor (`permisos_efectivos`: ticks o permisos de su rol + temporales vigentes);
+ * si aún no llegó, se calcula aquí con lo mismo que guarda el usuario (sin temporales).
+ */
+function permisosDeUsuario(u: Usuario | null): string[] {
+  if (!u) return []
+  if (Array.isArray(u.permisos_efectivos)) return u.permisos_efectivos
+  return permisosEfectivos({ rol: u.rol, roles_adicionales: u.roles_adicionales, permisos: u.permisos })
+}
+
+function puedeVerPagina(u: Usuario | null, pagina: string): boolean {
+  if (!u) return false
+  if (esRolAdmin(u.rol, u.roles_adicionales)) return true
+  if ((PAGINAS_SOLO_ADMIN as readonly string[]).includes(pagina)) return false
+  const menu = PERMISOS_MENU.find((m) => PAGINA_DE_MENU[m] === pagina)
+  return !!menu && permisosDeUsuario(u).includes(menu)
+}
+
+/** Página al entrar: la de su rol si la puede ver; si no, la primera que tenga marcada. */
+function paginaInicial(u: Usuario | null): PageType {
+  if (!u) return 'dashboard'
+  const porRol: PageType = isRol(u.rol) ? defaultPageByRole[u.rol] : 'dashboard'
+  if (puedeVerPagina(u, porRol)) return porRol
+  const primera = PERMISOS_MENU.map((m) => PAGINA_DE_MENU[m]).find((p) => puedeVerPagina(u, p))
+  return (primera as PageType | undefined) ?? porRol
 }
 
 // Default pages by role
@@ -599,8 +629,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } catch {
             paginaGuardada = null
           }
-          const userRole: unknown = user.rol
-          setCurrentPage(paginaGuardada || (isRol(userRole) ? defaultPageByRole[userRole] : 'dashboard'))
+          setCurrentPage(paginaGuardada && puedeVerPagina(user, paginaGuardada) ? paginaGuardada : paginaInicial(user))
           if (!(await cargarDatosApp())) fallo = MENSAJE_ERROR_CONEXION
         } else if (res.status === 401) {
           // F42: si la sesión se cerró por inactividad, el login lo avisa aunque se haya recargado la pantalla.
@@ -652,6 +681,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentPage, state.usuarioActual])
 
+  // Sesión 29: si el admin le quita el menú que tiene abierto, la app lo lleva a una página que sí puede ver.
+  useEffect(() => {
+    const u = state.usuarioActual
+    if (u && !puedeVerPagina(u, currentPage)) {
+      const destino = paginaInicial(u)
+      if (destino !== currentPage && puedeVerPagina(u, destino)) setCurrentPage(destino)
+    }
+  }, [state.usuarioActual, currentPage])
+
   const login = useCallback(async (email: string, pin: string): Promise<{ success: boolean; message: string }> => {
     try {
       const response = await fetch('/api/auth/login', {
@@ -675,9 +713,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       dispatch({ type: 'SET_USUARIO', payload: usuario })
       void recargarPermisosDescuento()
       
-      // Set default page based on role
-      const usuarioRole: unknown = usuario.rol
-      const defaultPage = isRol(usuarioRole) ? defaultPageByRole[usuarioRole] : 'dashboard'
+      // Página inicial: la de su rol si la puede ver (sesión 29: según sus permisos).
+      const defaultPage = paginaInicial(usuario)
       setCurrentPage(defaultPage)
       
       sessionStorage.setItem('soda_master_session', JSON.stringify({ currentPage: defaultPage }))
@@ -712,6 +749,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch('/api/auth/sesion', { cache: 'no-store', headers: { [CABECERA_SONDEO]: '1' } })
         if (cancelled) return
+        if (res.ok) {
+          // Sesión 29: un permiso agregado o quitado por el admin rige sin volver a ingresar. El servidor ya lo
+          // aplica en la petición siguiente; aquí se actualizan los menús y botones.
+          const datos = await res.json().catch(() => null)
+          if (!cancelled && datos && Array.isArray(datos.permisos_efectivos)) {
+            dispatch({ type: 'REFRESCAR_PERMISOS', payload: datos.permisos_efectivos.map(String) })
+          }
+          return
+        }
         if (res.status === 401) {
           console.warn('[auth] Sesión cerrada por el servidor', { id: usuarioActualId })
           const motivo = await registrarMotivoCierre(res)
@@ -792,16 +838,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
-  const hasPermission = useCallback((modulo: string): boolean => {
-    if (!state.usuarioActual) return false
-    const allowedRoles = permisosModulo[modulo] || []
-    if (allowedRoles.includes(state.usuarioActual.rol)) return true
-    // Roles adicionales permanentes: si están configurados, también
-    // habilitan el módulo. Ej: un cocinero con rol adicional `cajero`
-    // puede entrar a Pagos sin necesidad de permiso especial temporal.
-    const extras = state.usuarioActual.roles_adicionales || []
-    return extras.some((r) => allowedRoles.includes(r as Rol))
-  }, [state.usuarioActual])
+  const hasPermission = useCallback(
+    (modulo: string): boolean => puedeVerPagina(state.usuarioActual, modulo),
+    [state.usuarioActual],
+  )
+
+  const tienePermiso = useCallback(
+    (permiso: Permiso): boolean => {
+      const u = state.usuarioActual
+      if (!u) return false
+      return esRolAdmin(u.rol, u.roles_adicionales) || permisosDeUsuario(u).includes(permiso)
+    },
+    [state.usuarioActual],
+  )
 
   const navigateTo = useCallback((page: PageType) => {
     if (hasPermission(page)) {
@@ -1097,6 +1146,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const usuario = await res.json()
     dispatch({ type: 'UPDATE_USUARIO', payload: usuario })
     return usuario
+  }, [])
+
+  const guardarPermisosUsuarioApi = useCallback(async (usuarioId: string, permisos: string[] | null) => {
+    const res = await fetch('/api/usuarios/' + usuarioId + '/permisos', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ permisos }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data?.error || 'Error al guardar los permisos')
+    dispatch({ type: 'PERMISOS_USUARIO', payload: { id: usuarioId, permisos: Array.isArray(data?.permisos) ? data.permisos : null } })
   }, [])
 
   const eliminarUsuarioApi = useCallback(async (id: string) => {
@@ -1614,7 +1674,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       dispatch, 
       login, 
       logout, 
-      hasPermission, 
+      hasPermission,
+      tienePermiso,
       isInitialized,
       initError,
       reintentandoInicio,
@@ -1651,6 +1712,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       getPermisosEspecialesApi,
       otorgarPermisoEspecialApi,
       revocarPermisoEspecialApi,
+      guardarPermisosUsuarioApi,
       getCuentasPersonaApi,
       crearCuentaPersonaApi,
       renombrarCuentaPersonaApi,

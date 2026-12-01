@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { db } from '@/lib/db'
-import { esAdminSesion, requireSesion } from '@/lib/sesion'
+import { esAdminSesion, requireSesion, requireAcceso } from '@/lib/sesion'
 import {
   IdSchema,
   ItemPatchSchema,
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
 // respuesta trae el precio real y el cliente lo adopta.
 export async function POST(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin', 'mesero', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const parsed = await leerBody(request, ItemPostSchema, 'Datos del ítem')
     if (!parsed.ok) return parsed.respuesta
@@ -104,7 +104,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin', 'mesero', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const parsed = await leerBody(request, IdSchema, 'Datos del ítem')
     if (!parsed.ok) return parsed.respuesta

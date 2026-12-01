@@ -232,7 +232,8 @@ exports.correr = async function (ctx) {
     const base = leer('scripts', 'sql', 'esquema-base.sql')
     check('esquema-base.sql trae fusionada_con, su FK y su CHECK', /fusionada_con UUID/.test(base) && /mesas_fusionada_con_fkey/.test(base) && /mesas_fusion_no_propia_check/.test(base))
     const permisos = leer('lib', 'permisos-api.ts')
-    check('la tabla de acceso lista mesas/fusion y mesas/fusion/separar para el salón', /r\('mesas\/fusion'\), metodos: \['POST'\], acceso: SALON/.test(permisos) && /r\('mesas\/fusion\/separar'\), metodos: \['POST'\], acceso: SALON/.test(permisos))
+    // Sesión 29: el permiso es `mesas.fusionar` (configurable por usuario; opción C por defecto: mesero y cajero).
+    check('la tabla de acceso pide `mesas.fusionar` en mesas/fusion y mesas/fusion/separar, y por defecto lo tienen mesero y cajero', /r\('mesas\/fusion'\), metodos: \['POST'\], acceso: FUSION/.test(permisos) && /r\('mesas\/fusion\/separar'\), metodos: \['POST'\], acceso: FUSION/.test(permisos) && /const FUSION = p\('mesas\.fusionar'\)/.test(permisos) && /mesero: \[[^\]]*'mesas\.fusionar'/.test(permisos) && /cajero: \[[\s\S]*?'mesas\.fusionar'[\s\S]*?\]/.test(permisos))
     const pagina = leer('components', 'mesas-page.tsx')
     check('Mesas: botón «Fusionar mesas», diálogo con casillas con label, leyendas y botón «Separar» con aria-label', /Fusionar mesas/.test(pagina) && /htmlFor=\{`fusion-\$\{m\.id\}`\}/.test(pagina) && /Separar la fusión de/.test(pagina) && /Ocupada sin comanda/.test(pagina) && /ultima_orden_estado/.test(pagina))
     const rutas = leer('app', 'api', 'mesas', 'fusion', 'route.ts') + leer('app', 'api', 'mesas', 'fusion', 'separar', 'route.ts')

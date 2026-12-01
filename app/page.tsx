@@ -39,7 +39,7 @@ const TITULOS_PANTALLA: Record<string, string> = {
 }
 
 function AppContent() {
-  const { state, isInitialized, currentPage, initError, reintentandoInicio, reintentarInicio } = useApp()
+  const { state, isInitialized, currentPage, initError, reintentandoInicio, reintentarInicio, hasPermission } = useApp()
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -94,6 +94,14 @@ function AppContent() {
   }
 
   const renderPage = () => {
+    // Sesión 29: una pantalla sin su permiso no se muestra (el servidor además responde 403 a su API).
+    if (!hasPermission(currentPage)) {
+      return (
+        <div role="status" className="p-6 text-center text-muted-foreground">
+          No tienes permiso para esta sección. Pídele al administrador que te la marque en Usuarios.
+        </div>
+      )
+    }
     switch (currentPage) {
       case "dashboard":
         return <DashboardPage />

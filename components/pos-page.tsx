@@ -39,7 +39,6 @@ import {
 } from '@/lib/initial-data'
 import { PrintPreviewDialog } from '@/components/print-preview-dialog'
 import { DialogoEnviarCobrar, type ResultadoEnviarCobrar } from '@/components/cobro/dialogo-enviar-cobrar'
-import { puedeCobrarEnPantalla } from '@/lib/cobro-cliente'
 import { CATEGORIAS_BAR } from '@/lib/estaciones'
 import {
   comandaToTicketItems,
@@ -97,7 +96,7 @@ export function POSPage() {
     eliminarItemOrden,
     recargarOrdenes,
     crearDescuentoApi,
-    getPermisosEspecialesApi,
+    tienePermiso,
   } = useApp()
   const { mesas, productos, comandas, usuarioActual, permisosDescuento, configuracion } = state
   const impuestoHabilitado = configuracion.impuesto_habilitado === true
@@ -158,57 +157,11 @@ export function POSPage() {
     return productos.filter(p => p.esIngredienteEspecial && p.stock > 0)
   }, [productos])
 
-  // ─── Permiso especial de apertura para CAJERO ──────────
-  // Un cajero NO puede abrir mesas/comandas por defecto. El admin puede
-  // delegarle el permiso `apertura_mesa` por tiempo limitado o, mejor,
-  // configurarle `mesero` como rol adicional permanente. Lo chequeamos
-  // al montar el POS y refrescamos cuando cambia el usuario para
-  // mostrar un aviso claro y prevenir que el cajero intente enviar a
-  // cocina sin permiso (el server también lo bloquea, esto es sólo
-  // para mejorar la UX).
-  const rolesPos: string[] = usuarioActual
-    ? [usuarioActual.rol, ...(usuarioActual.roles_adicionales || [])]
-    : []
-  // "Cajero puro" => sólo cajero, sin mesero/admin en sus roles
-  // adicionales. Solo en ese caso pedimos permiso especial.
-  const esCajero =
-    usuarioActual?.rol === 'cajero' &&
-    !rolesPos.some((r) => ['mesero', 'admin', 'administrador'].includes(r))
-  const [permisoAperturaVigente, setPermisoAperturaVigente] = useState<boolean | null>(null)
-  const [permisoAperturaInfo, setPermisoAperturaInfo] = useState<{
-    valido_hasta?: string
-  } | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    async function chequearPermiso() {
-      if (!usuarioActual || !esCajero) {
-        setPermisoAperturaVigente(null)
-        setPermisoAperturaInfo(null)
-        return
-      }
-      try {
-        const permisos = await getPermisosEspecialesApi({
-          usuario_id: usuarioActual.id,
-          tipo: 'apertura_mesa',
-          solo_vigentes: true,
-        })
-        if (cancelled) return
-        const vigente = permisos.length > 0
-        setPermisoAperturaVigente(vigente)
-        setPermisoAperturaInfo(vigente ? { valido_hasta: permisos[0].valido_hasta } : null)
-      } catch {
-        if (!cancelled) {
-          setPermisoAperturaVigente(false)
-          setPermisoAperturaInfo(null)
-        }
-      }
-    }
-    chequearPermiso()
-    return () => {
-      cancelled = true
-    }
-  }, [usuarioActual, esCajero, getPermisosEspecialesApi])
+  // ─── Permiso para abrir una comanda en una mesa libre (sesión 29) ──────────
+  // Es el permiso `comandas.abrir_mesa`: por defecto lo tienen el admin y el mesero; el admin lo marca por
+  // persona o lo da por un tiempo (permiso temporal). Los permisos efectivos llegan del servidor y se refrescan
+  // cada minuto; el servidor lo vuelve a comprobar al enviar. Agregar ítems a una comanda ya abierta no lo exige.
+  const puedeAbrirMesa = tienePermiso('comandas.abrir_mesa')
 
   // Load or create comanda on mount
   useEffect(() => {
@@ -713,12 +666,11 @@ export function POSPage() {
       showToast('Agrega items a la comanda primero', 'error')
       return null
     }
-    // Cajero sin permiso vigente: cortamos antes de pegarle al server.
-    // El server igualmente rechazará (cinturón + tiradores) pero acá el
-    // mensaje es más claro y no tira la transacción a medias.
-    if (esCajero && permisoAperturaVigente === false) {
+    // Sin permiso para abrir una mesa libre: se corta antes de llamar al servidor (que igual responde 403)
+    // con un mensaje claro. Agregar ítems a una comanda ya guardada sí se puede.
+    if (!puedeAbrirMesa && !isPersistedId(currentComanda.id)) {
       showToast(
-        'No tienes permiso para abrir mesas. Pídele al admin un permiso temporal (o un rol adicional de mesero permanente).',
+        'No tienes permiso para abrir una comanda en una mesa libre. Pídele al administrador que te lo marque o te dé un permiso temporal.',
         'error',
       )
       return null
@@ -848,7 +800,8 @@ export function POSPage() {
   }
 
   // Sesión 28 (W6): rol efectivo (principal o adicionales) que puede cobrar. El servidor lo vuelve a comprobar en `POST /api/pagos`.
-  const puedeCobrar = puedeCobrarEnPantalla(usuarioActual?.rol, usuarioActual?.roles_adicionales)
+  // Sesión 29: el permiso `cobrar` (ticks o rol, más temporales). El servidor lo vuelve a comprobar.
+  const puedeCobrar = tienePermiso('cobrar')
 
   const handleCerrarEnviarCobrar = (r: ResultadoEnviarCobrar) => {
     setShowEnviarCobrar(false)
@@ -1229,27 +1182,15 @@ export function POSPage() {
             onClick={() => setShowEntregasDialog(true)}
           />
         </div>
-        {/* Aviso para cajeros sin permiso vigente para abrir mesa.
-            Pueden ver el POS (para cobrar) pero no podrán enviar
-            comandas a cocina hasta que el admin les otorgue acceso. */}
-        {esCajero && permisoAperturaVigente === false && (
-          <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
-            <p className="font-semibold text-amber-500">
-              No tenés permiso para abrir mesas
-            </p>
+        {/* Sesión 29: aviso para quien no tiene `comandas.abrir_mesa`. Puede usar el POS con comandas ya
+            abiertas (agregar o cobrar), pero no abrir una mesa libre. */}
+        {!puedeAbrirMesa && (
+          <div role="status" className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+            <p className="font-semibold text-amber-500">No tienes permiso para abrir mesas</p>
             <p className="text-muted-foreground">
-              Como cajero podés cobrar, pero para abrir una comanda nueva
-              necesitás que un administrador te otorgue el permiso
-              <span className="font-medium"> "Apertura de mesa"</span> con
-              vigencia. Mientras tanto, podés seleccionar una mesa sólo
-              para agregar/cobrar comandas ya abiertas por otro empleado.
+              Puedes agregar ítems o cobrar comandas ya abiertas. Para abrir una comanda nueva, pídele al
+              administrador que te marque «Abrir comanda en una mesa libre» o te dé ese permiso por un tiempo.
             </p>
-          </div>
-        )}
-        {esCajero && permisoAperturaVigente === true && permisoAperturaInfo?.valido_hasta && (
-          <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-3 text-xs text-emerald-400">
-            Permiso de apertura de mesa vigente hasta{' '}
-            {new Date(permisoAperturaInfo.valido_hasta).toLocaleString()}
           </div>
         )}
         <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">

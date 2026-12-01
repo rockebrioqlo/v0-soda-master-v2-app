@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { requireSesion } from '@/lib/sesion'
+import { requireAcceso } from '@/lib/sesion'
 import { CajaMovimientoSchema } from '@/lib/caja-http'
 import { leerBody } from '@/lib/validacion-http'
 
@@ -11,7 +11,7 @@ import { leerBody } from '@/lib/validacion-http'
 //           }. El usuario sale de la sesión.
 export async function POST(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const parsed = await leerBody(request, CajaMovimientoSchema, 'Datos del movimiento')
     if (!parsed.ok) return parsed.respuesta

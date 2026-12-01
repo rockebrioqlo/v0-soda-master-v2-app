@@ -129,14 +129,15 @@ exports.correr = async function (ctx) {
       for (const o of objetivos) {
         if (rol === 'admin' && NO_LLAMAR_COMO_ADMIN.includes(o.rel)) continue
         const acceso = tabla.accesoParaRuta(o.ruta, o.metodo)
-        const permitido = acceso === 'sesion' || (Array.isArray(acceso) && acceso.includes(rol))
+        // Sesión 29: la tabla pide permisos; lo esperado es lo de un usuario de ese rol "según su rol".
+        const permitido = acceso === 'sesion' || tabla.permitidoParaRol(acceso, rol)
         const r = await api(ses, o.metodo, o.ruta, cuerpo(o.metodo))
         const bien = permitido ? r.status !== 401 && r.status !== 403 && r.status !== 429 : r.status === 403
         if (!bien) malos.push(`${rol} ${o.metodo} ${o.ruta}: ${r.status} (esperado ${permitido ? 'ni 401 ni 403' : '403'})`)
       }
     }),
   )
-  check(`matriz de ${roles.length} roles × ${objetivos.length} handlers: 403 si el rol no está en la tabla y nunca 401/403 si está`, malos.length === 0, malos.slice(0, 8))
+  check(`matriz de ${roles.length} roles × ${objetivos.length} handlers: 403 si los permisos de su rol no cubren la ruta y nunca 401/403 si la cubren`, malos.length === 0, malos.slice(0, 8))
 
   // ─────────────────────────── 3. parámetros inválidos (F14) ───────────────────────────
   console.log('\n[rutas] parámetros de consulta y de ruta inválidos → 400 DATOS_INVALIDOS (antes 500)')

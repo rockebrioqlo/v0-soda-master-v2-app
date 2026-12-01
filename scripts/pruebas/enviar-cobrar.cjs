@@ -54,7 +54,8 @@ exports.correr = async function (ctx) {
   const reglas = leer('lib', 'cobro-cliente.ts')
   const botones = (pos.match(/<Wallet [^>]*\/> Enviar y Cobrar/g) || []).length
   const bloquesGuardados = (pos.match(/\{puedeCobrar && \(\s*<div className="mt-2">\s*<Button[\s\S]*?Enviar y Cobrar/g) || []).length
-  check('el POS calcula el permiso con los roles efectivos (rol + adicionales) en lib/cobro-cliente.ts', /puedeCobrarEnPantalla\(usuarioActual\?\.rol, usuarioActual\?\.roles_adicionales\)/.test(pos) && /ROLES_COBRO_PANTALLA[^=]*=\s*\['cajero', 'administrador', 'admin'\]/.test(reglas))
+  // Sesión 29: el botón depende del permiso `cobrar` (ticks o rol + temporales), no de una lista de roles.
+  check('el POS y Pagos calculan el permiso de cobrar con `tienePermiso('cobrar')` (permisos efectivos de la sesión)', /const puedeCobrar = tienePermiso\('cobrar'\)/.test(pos) && /const puedeCobrar = tienePermiso\('cobrar'\)/.test(pagos) && /PERMISO_COBRO_PANTALLA = 'cobrar'/.test(reglas))
   check('«Enviar y Cobrar» aparece solo dentro de {puedeCobrar && …} (escritorio y cajón móvil)', bloquesGuardados === 2 && botones === 2, { bloquesGuardados, botones })
   check('el diálogo se monta solo al abrir (su estado nace limpio en cada mesa: F74 no aplica) y se pausa para el descuento', /\{showEnviarCobrar && currentComanda && \(\s*<DialogoEnviarCobrar/.test(pos) && /pausado=\{showDescuentoDialog\}/.test(pos))
   check('Pagos y el diálogo usan el MISMO panel de método y las mismas reglas (sin duplicar la validación de la referencia)', /PanelMetodoPago/.test(pagos) && /PanelMetodoPago/.test(dialogo) && !/referenciaPagoValida\(/.test(pagos) && !/referenciaPagoValida\(/.test(dialogo) && /motivoCobroNoConfirmable/.test(pagos) && /motivoCobroNoConfirmable/.test(dialogo))

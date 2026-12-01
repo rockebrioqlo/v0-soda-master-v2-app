@@ -1,15 +1,14 @@
 import { z } from 'zod'
 import { db, ErrorCobro } from '@/lib/db'
 import { ERRORES_COBRO } from '@/lib/cobro'
-import { requireAcceso, requireSesion } from '@/lib/sesion'
-import { tieneAlgunRol } from '@/lib/permisos-api'
+import { requireAcceso, tienePermisoSesion } from '@/lib/sesion'
 import { fechaOHoy, leerConsulta } from '@/lib/validacion-http'
-import { MOTIVOS_SIN_CAJA, ROLES_COBRO_SIN_CAJA } from '@/lib/cobro-sin-caja'
+import { MOTIVOS_SIN_CAJA, PERMISO_COBRO_SIN_CAJA } from '@/lib/cobro-sin-caja'
 import {
   METODOS_PAGO,
   METODOS_SIN_EFECTIVO,
   MENSAJE_REFERENCIA_PAGO,
-  ROLES_METODO_WIBO,
+  PERMISO_METODO_WIBO,
   referenciaPagoValida,
 } from '@/lib/metodos-pago'
 
@@ -90,7 +89,7 @@ const CobroSchema = z
 export async function POST(request: Request) {
   try {
     // Quien cobra es el usuario de la sesión, nunca un id del body.
-    const s = await requireSesion(request, ['admin', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
 
     const parsed = CobroSchema.safeParse(await request.json().catch(() => null))
@@ -106,7 +105,7 @@ export async function POST(request: Request) {
     }
     const d = parsed.data
     // W2: quién puede registrar "pagado con Wibo" se comprueba aquí, con los roles de la sesión (nunca del navegador).
-    if (d.metodo === 'wibo' && !tieneAlgunRol(s.usuario.roles, ROLES_METODO_WIBO)) {
+    if (d.metodo === 'wibo' && !tienePermisoSesion(s.usuario, PERMISO_METODO_WIBO)) {
       return Response.json(
         { error: ERRORES_COBRO.METODO_NO_PERMITIDO.mensaje, codigo: 'METODO_NO_PERMITIDO' },
         { status: 403 },
@@ -114,7 +113,7 @@ export async function POST(request: Request) {
     }
 
     // W6b: quién puede cobrar en efectivo sin caja se comprueba aquí, con los roles de la sesión (nunca del navegador).
-    if (d.sin_caja && !tieneAlgunRol(s.usuario.roles, ROLES_COBRO_SIN_CAJA)) {
+    if (d.sin_caja && !tienePermisoSesion(s.usuario, PERMISO_COBRO_SIN_CAJA)) {
       return Response.json(
         { error: ERRORES_COBRO.SIN_CAJA_NO_PERMITIDO.mensaje, codigo: 'SIN_CAJA_NO_PERMITIDO' },
         { status: 403 },

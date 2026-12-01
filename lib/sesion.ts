@@ -17,7 +17,17 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { db } from '@/lib/db'
 import type { Usuario } from '@/lib/types'
-import { accesoParaRuta, rolesEfectivos, tieneAlgunRol, type RolApi } from '@/lib/permisos-api'
+import {
+  accesoParaRuta,
+  accesoPermitido,
+  permisosEfectivos,
+  rolesEfectivos,
+  soloPantallaCocina,
+  tieneAlgunRol,
+  tienePermiso,
+  type Permiso,
+  type RolApi,
+} from '@/lib/permisos-api'
 import {
   CODIGO_SESION_INACTIVA,
   CODIGO_SESION_VENCIDA,
@@ -28,7 +38,11 @@ import {
 
 export const COOKIE_SESION = 'sm_sesion'
 
-export type UsuarioSesion = Usuario & { sesion_id: string; roles: RolApi[] }
+/**
+ * Usuario de la sesión. `permisos_efectivos` (sesión 29) = ticks o permisos de su rol + temporales vigentes,
+ * leídos de la base en la misma consulta que valida la sesión.
+ */
+export type UsuarioSesion = Usuario & { sesion_id: string; roles: RolApi[]; permisos_efectivos: Permiso[] }
 
 function secreto(): Buffer {
   const s = process.env.SESION_SECRETO
@@ -126,11 +140,20 @@ export async function resolverSesion(
   const fila = await db.getSesionPorToken(hashToken(token))
   if (!fila) return { ok: false, motivo: 'invalida' }
   if (fila.tope_vencido) return { ok: false, motivo: 'vencida' }
+  const { temporales, ...datos } = fila.usuario
   const usuario: UsuarioSesion = {
-    ...fila.usuario,
-    roles: rolesEfectivos(fila.usuario.rol, fila.usuario.roles_adicionales),
+    ...datos,
+    roles: rolesEfectivos(datos.rol, datos.roles_adicionales),
+    permisos_efectivos: permisosEfectivos({
+      rol: datos.rol,
+      roles_adicionales: datos.roles_adicionales,
+      permisos: datos.permisos,
+      temporales,
+    }),
   }
-  const limite = limiteInactividadSeg(usuario.roles, fila.cfg)
+  // Sin cierre (KDS) solo si sus roles son cocina/bar Y sus permisos son solo de cocina: a un cocinero al que
+  // se le marca POS o Pagos le rige el límite general.
+  const limite = limiteInactividadSeg(usuario.roles, fila.cfg, soloPantallaCocina(usuario.permisos_efectivos))
   if (limite !== null && fila.inactivo_seg > limite) return { ok: false, motivo: 'inactiva' }
   if (opciones.renovar && fila.inactivo_seg >= escrituraActividadSeg()) {
     try {
@@ -209,9 +232,14 @@ export async function requireSesion(
   }
   const usuario = resuelta.usuario
   if (roles && !tieneAlgunRol(usuario.roles, roles)) {
-    return { ok: false, respuesta: Response.json({ error: 'No tienes permiso para esta acción' }, { status: 403 }) }
+    return { ok: false, respuesta: respuestaSinPermiso() }
   }
   return { ok: true, usuario }
+}
+
+/** 403 de acceso (mismo texto que el proxy). */
+export function respuestaSinPermiso(): Response {
+  return Response.json({ error: 'No tienes permiso para esta acción' }, { status: 403 })
 }
 
 /**
@@ -228,7 +256,16 @@ export async function requireAcceso(request: Request): Promise<ResultadoSesion> 
   const { pathname } = new URL(request.url)
   const metodo = request.method === 'HEAD' ? 'GET' : request.method
   const acceso = accesoParaRuta(pathname, metodo)
-  return requireSesion(request, typeof acceso === 'string' ? undefined : acceso)
+  const s = await requireSesion(request)
+  if (!s.ok) return s
+  // Sesión 29: rol admin o el permiso de la ruta (ticks + temporales vigentes, frescos de la base).
+  if (!accesoPermitido(acceso, s.usuario)) return { ok: false, respuesta: respuestaSinPermiso() }
+  return s
+}
+
+/** ¿El usuario de la sesión tiene ese permiso? (el admin, siempre). Para las reglas finas dentro de una ruta. */
+export function tienePermisoSesion(usuario: { roles: RolApi[]; permisos_efectivos: readonly string[] }, permiso: Permiso): boolean {
+  return usuario.roles.includes('admin') || tienePermiso(usuario.permisos_efectivos, permiso)
 }
 
 export function esAdminSesion(usuario: { roles: RolApi[] }): boolean {

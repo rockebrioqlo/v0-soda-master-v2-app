@@ -52,6 +52,8 @@ export const CAMPOS_PROVEEDOR_EDITABLES = [
 ] as const
 export const CAMPOS_USUARIO_EDITABLES = [
   'nombre', 'email', 'rol', 'roles_adicionales', 'activo', 'pin',
+  // Sesión 29: los ticks (PUT /api/usuarios/[id]/permisos).
+  'permisos',
 ] as const
 
 /**

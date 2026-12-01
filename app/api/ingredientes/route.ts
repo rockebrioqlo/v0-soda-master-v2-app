@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { requireSesion, requireAcceso } from '@/lib/sesion'
+import { requireAcceso } from '@/lib/sesion'
 import { IngredientePostSchema } from '@/lib/inventario-http'
 import { leerBody, respuestaDeError } from '@/lib/ordenes-http'
 
@@ -19,7 +19,7 @@ export async function GET(request: Request) {
 // (deja un movimiento `entrada`); `unidad_medida` es la unidad de consumo.
 export async function POST(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const parsed = await leerBody(request, IngredientePostSchema, 'Datos del insumo')
     if (!parsed.ok) return parsed.respuesta

@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { esAdminSesion, requireAcceso } from '@/lib/sesion'
+import { requireAcceso, tienePermisoSesion } from '@/lib/sesion'
 import { CAMPOS_MESA_SOLO_ADMIN, MesaPatchSchema, MesaPostSchema } from '@/lib/catalogo-http'
 import { leerBody } from '@/lib/validacion-http'
 import { respuestaDeError } from '@/lib/ordenes-http'
@@ -16,8 +16,8 @@ export async function GET(request: Request) {
   }
 }
 
-// Salón (mesero y cajero) solo cambia el `estado` de la mesa; nombre, capacidad, área y número son del admin
-// (sesión 14.5b-1: antes cualquier rol de salón podía renumerar o redimensionar mesas).
+// Salón cambia el `estado` de la mesa; nombre, capacidad, área y número exigen `mesas.administrar` (sesión 29;
+// en la 14.5b-1 quedaron solo para el admin: antes cualquier rol de salón podía renumerar o redimensionar mesas).
 export async function PATCH(request: Request) {
   try {
     const s = await requireAcceso(request)
@@ -25,9 +25,17 @@ export async function PATCH(request: Request) {
     const parsed = await leerBody(request, MesaPatchSchema, 'Datos de la mesa')
     if (!parsed.ok) return parsed.respuesta
     const { id, ...updates } = parsed.datos
-    if (!esAdminSesion(s.usuario) && CAMPOS_MESA_SOLO_ADMIN.some((c) => updates[c] !== undefined)) {
+    // Sesión 29: los campos de la mesa exigen `mesas.administrar` (antes solo admin) y marcarla ocupada a mano,
+    // `mesas.fusionar` (opción C de W5 por defecto). El admin tiene ambos.
+    if (!tienePermisoSesion(s.usuario, 'mesas.administrar') && CAMPOS_MESA_SOLO_ADMIN.some((c) => updates[c] !== undefined)) {
       return Response.json(
-        { error: 'Solo el administrador puede cambiar el nombre, la capacidad, el área o el número de una mesa.', codigo: 'ROL_SIN_PERMISO' },
+        { error: 'No tienes permiso para cambiar el nombre, la capacidad, el área o el número de una mesa.', codigo: 'ROL_SIN_PERMISO' },
+        { status: 403 },
+      )
+    }
+    if (updates.estado === 'ocupada' && !tienePermisoSesion(s.usuario, 'mesas.fusionar')) {
+      return Response.json(
+        { error: 'No tienes permiso para marcar una mesa ocupada a mano.', codigo: 'ROL_SIN_PERMISO' },
         { status: 403 },
       )
     }

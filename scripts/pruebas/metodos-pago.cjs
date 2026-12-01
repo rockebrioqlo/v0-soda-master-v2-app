@@ -59,7 +59,7 @@ exports.correr = async function (ctx) {
   const lineaBase = (sqlBase.match(/CONSTRAINT pagos_metodo_check CHECK \(metodo IN \(([^)]*)\)\)/) || [])[1] || ''
   const enScript = [...lineaBase.matchAll(/'([a-z_]+)'/g)].map((x) => x[1]).sort()
   check('el CHECK de scripts/sql/esquema-base.sql coincide con la lista del código', JSON.stringify(enScript) === JSON.stringify(enCodigo), { enScript })
-  check('solo el efectivo mueve la caja y solo wibo exige referencia y rol', M.mueveCaja('efectivo') && ['tarjeta', 'tarjeta_manual', 'transferencia', 'wibo'].every((m) => !M.mueveCaja(m)) && M.ROLES_METODO_WIBO.join() === 'admin,cajero')
+  check('solo el efectivo mueve la caja y solo wibo exige referencia y rol', M.mueveCaja('efectivo') && ['tarjeta', 'tarjeta_manual', 'transferencia', 'wibo'].every((m) => !M.mueveCaja(m)) && M.PERMISO_METODO_WIBO === 'cobrar')
 
   console.log('\n[metodos-pago] cada método nuevo sin caja abierta')
   if (sinCaja) {

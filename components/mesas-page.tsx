@@ -37,6 +37,7 @@ export function MesasPage() {
     eliminarMesaApi,
     fusionarMesas,
     separarMesas,
+    tienePermiso,
   } = useApp()
   const { mesas, comandas, usuarioActual } = state
 
@@ -44,6 +45,10 @@ export function MesasPage() {
     !!usuarioActual &&
     (['administrador', 'admin'].includes(usuarioActual.rol) ||
       (usuarioActual.roles_adicionales || []).some((r) => r === 'admin' || r === 'administrador'))
+  // Sesión 29: crear, editar y borrar mesas, y fusionar, separar y marcar ocupada a mano, son permisos por
+  // usuario (el servidor los revisa igual). Forzar la liberación cancelando la comanda sigue siendo del admin.
+  const puedeAdministrarMesas = tienePermiso('mesas.administrar')
+  const puedeFusionar = tienePermiso('mesas.fusionar')
 
   const [showDialog, setShowDialog] = useState(false)
   const [editingMesa, setEditingMesa] = useState<Mesa | null>(null)
@@ -267,14 +272,16 @@ export function MesasPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-foreground">Gestion de Mesas</h1>
-        {/* Crear y borrar mesas es solo admin (el servidor responde 403 a
-            otros roles desde la sesión 3), así que no se muestra a los demás. */}
+        {/* Crear y borrar mesas exige `mesas.administrar` y fusionar `mesas.fusionar` (sesión 29; el servidor
+            responde 403 sin el permiso), así que no se muestran a quien no los tiene. */}
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={handleOpenFusion}>
-            <Link2 className="mr-2 h-4 w-4" />
-            Fusionar mesas
-          </Button>
-          {esAdmin && (
+          {puedeFusionar && (
+            <Button variant="outline" onClick={handleOpenFusion}>
+              <Link2 className="mr-2 h-4 w-4" />
+              Fusionar mesas
+            </Button>
+          )}
+          {puedeAdministrarMesas && (
             <Button onClick={handleOpenNew} className="bg-amber-500 text-zinc-900 hover:bg-amber-400">
               <Plus className="mr-2 h-4 w-4" />
               Nueva Mesa
@@ -411,6 +418,7 @@ export function MesasPage() {
 
                   <div className="relative z-10 mt-4 flex gap-2">
                     {enFusion ? (
+                      puedeFusionar && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -421,6 +429,7 @@ export function MesasPage() {
                         <Unlink className="mr-1 h-3.5 w-3.5" />
                         Separar
                       </Button>
+                      )
                     ) : (
                     <Select
                       value={mesa.estado}
@@ -431,12 +440,14 @@ export function MesasPage() {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="libre">Libre</SelectItem>
-                        <SelectItem value="ocupada">Ocupada</SelectItem>
+                        {(puedeFusionar || mesa.estado === 'ocupada') && (
+                          <SelectItem value="ocupada">Ocupada</SelectItem>
+                        )}
                         <SelectItem value="reservada">Reservada</SelectItem>
                       </SelectContent>
                     </Select>
                     )}
-                    {esAdmin && (
+                    {puedeAdministrarMesas && (
                       <Button aria-label={`Editar ${mesa.nombre}`}
                         variant="ghost"
                         size="icon"
@@ -446,7 +457,7 @@ export function MesasPage() {
                         <Edit className="h-4 w-4" />
                       </Button>
                     )}
-                    {esAdmin && (
+                    {puedeAdministrarMesas && (
                       <Button aria-label={`Eliminar ${mesa.nombre}`}
                         variant="ghost"
                         size="icon"

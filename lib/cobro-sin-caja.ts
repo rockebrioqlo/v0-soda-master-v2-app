@@ -8,7 +8,7 @@
  * Nada de esto decide dinero en el navegador: el servidor comprueba el rol, que no haya caja abierta y el motivo.
  */
 
-import type { RolApi } from '@/lib/permisos-api'
+import type { Permiso } from '@/lib/permisos-api'
 
 /** Por qué se cobra sin caja (lista cerrada: nada de texto libre ni datos personales). */
 export const MOTIVOS_SIN_CAJA = ['cambio_cajero', 'conteo_dinero', 'otro'] as const
@@ -21,7 +21,8 @@ export const ETIQUETAS_MOTIVO_SIN_CAJA: Record<MotivoSinCaja, string> = {
 }
 
 /** Roles efectivos (principal o adicionales) que pueden cobrar sin caja: los mismos que cobran. Se comprueba en el servidor. */
-export const ROLES_COBRO_SIN_CAJA: readonly RolApi[] = ['admin', 'cajero']
+/** Sesión 29: quien cobra (antes los roles admin y cajero, que son los que tienen `cobrar` por defecto). */
+export const PERMISO_COBRO_SIN_CAJA: Permiso = 'cobrar'
 
 /** Lo que `GET /api/caja` informa de los cobros sin caja pendientes (solo con la caja cerrada). */
 export interface ResumenSinCaja {

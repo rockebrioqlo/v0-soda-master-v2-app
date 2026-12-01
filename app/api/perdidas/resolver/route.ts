@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { requireSesion } from '@/lib/sesion'
+import { requireAcceso } from '@/lib/sesion'
 import { leerBody, respuestaDeError } from '@/lib/ordenes-http'
 import { PerdidaResolverSchema } from '@/lib/cuentas-http'
 
@@ -18,7 +18,7 @@ import { PerdidaResolverSchema } from '@/lib/cuentas-http'
  */
 export async function POST(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const v = await leerBody(request, PerdidaResolverSchema, 'Datos del cobro retroactivo')
     if (!v.ok) return v.respuesta

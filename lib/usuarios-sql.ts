@@ -64,7 +64,7 @@ export const REFERENCIAS_LIMPIABLES: ReadonlyArray<readonly [tabla: string, colu
 
 const ESQUEMA_VALIDO = /^[a-z_][a-z0-9_]{0,62}$/
 
-export function sentenciasUsuarios(esquema: string): { crear: string; actualizar: string; eliminar: string } {
+export function sentenciasUsuarios(esquema: string): { crear: string; actualizar: string; eliminar: string; permisos: string } {
   if (!ESQUEMA_VALIDO.test(esquema)) throw new Error('Esquema inválido')
   const S = esquema
 
@@ -96,6 +96,9 @@ export function sentenciasUsuarios(esquema: string): { crear: string; actualizar
           roles_adicionales = COALESCE($5::text[], u.roles_adicionales),
           activo = COALESCE($6::boolean, u.activo),
           pin_hash = COALESCE($7::text, u.pin_hash),
+          -- Sesión 29: al pasar a admin se borran sus ticks (el admin los tiene todos; si vuelve a otro rol,
+          -- parte "según su rol").
+          permisos = CASE WHEN $4::text IN ('admin', 'administrador') THEN NULL ELSE u.permisos END,
           updated_at = CURRENT_TIMESTAMP
       FROM decision d
       WHERE u.id = $1::uuid
@@ -210,7 +213,44 @@ export function sentenciasUsuarios(esquema: string): { crear: string; actualizar
     )
     SELECT id, email, nombre, rol, roles_adicionales, activo, created_at, updated_at FROM ins`
 
-  return { crear, actualizar, eliminar }
+  // Sesión 29: los ticks de un usuario. $1 id, $2 permisos (text[] con ids del catálogo, ya validados; NULL =
+  // "según su rol"), $3 a $5 el actor. La fila se toma con FOR NO KEY UPDATE: si a la vez otro cambio la pasa a
+  // admin, este statement espera y ve el rol nuevo. Un admin (rol principal o adicional) tiene todos los permisos
+  // y no se edita: `aplicado = 0` con `es_admin` (la ruta responde 409 PERMISOS_ADMIN_FIJOS). La auditoría
+  // (solo el nombre del campo, nunca los valores) va en el mismo statement y solo si cambió algo.
+  const permisos = `
+    WITH objetivo AS (
+      SELECT id, nombre, permisos,
+             (rol IN ('admin', 'administrador')
+              OR COALESCE(roles_adicionales, '{}'::text[]) && ARRAY['admin', 'administrador']::text[]) AS es_admin
+      FROM ${S}.usuarios WHERE id = $1::uuid
+      FOR NO KEY UPDATE
+    ),
+    decision AS (
+      SELECT (SELECT count(*) FROM objetivo)::int AS existe,
+             COALESCE((SELECT es_admin FROM objetivo), false) AS es_admin
+    ),
+    upd AS (
+      UPDATE ${S}.usuarios u
+      SET permisos = $2::text[], updated_at = CURRENT_TIMESTAMP
+      FROM decision d
+      WHERE u.id = $1::uuid AND d.existe = 1 AND NOT d.es_admin
+      RETURNING u.id, u.nombre, u.permisos
+    ),
+    aud AS (
+      INSERT INTO ${S}.auditoria_admin
+        (usuario_id, usuario_nombre, usuario_rol, accion, entidad, entidad_id, entidad_nombre, detalles)
+      SELECT $3::uuid, $4::text, $5::text, 'modificar', 'usuario', upd.id, upd.nombre,
+             jsonb_build_object('campos', jsonb_build_array('permisos'))
+      FROM upd JOIN objetivo o ON o.id = upd.id
+      WHERE o.permisos IS DISTINCT FROM upd.permisos
+    )
+    SELECT d.existe, d.es_admin,
+           (SELECT count(*) FROM upd)::int AS aplicado,
+           (SELECT permisos FROM upd) AS permisos
+    FROM decision d`
+
+  return { crear, actualizar, eliminar, permisos }
 }
 
 /**

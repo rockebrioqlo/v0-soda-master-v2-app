@@ -95,7 +95,8 @@ exports.correr = async function (ctx) {
     const ses = await api({ cookie: lg.cookie }, 'GET', '/api/auth/sesion')
     const lista = await api(admin, 'GET', '/api/usuarios')
     const uno = await api(admin, 'GET', '/api/usuarios?id=' + tmp.usuario.id)
-    const fuera = (o) => claves(o).filter((k) => !PERMITIDOS.includes(k) && k !== 'roles' && k !== 'sesion_id')
+    // Sesión 29: el login y /auth/sesion suman `permisos_efectivos` (lo que rige; no es un dato guardado).
+    const fuera = (o) => claves(o).filter((k) => !PERMITIDOS.includes(k) && k !== 'roles' && k !== 'sesion_id' && k !== 'permisos_efectivos')
     check('login: el usuario devuelto trae solo campos de la lista blanca y ningún hash', lg.status === 200 && fuera(lg.json).length === 0 && !patron.test(JSON.stringify(lg.json)), [lg.status, fuera(lg.json)])
     check('auth/sesion: igual', ses.status === 200 && fuera(ses.json).length === 0 && !patron.test(JSON.stringify(ses.json)), [ses.status, fuera(ses.json)])
     check('GET /api/usuarios (lista) y ?id= (admin): solo campos de la lista blanca, sin hash', lista.status === 200 && lista.json.every((u) => fuera(u).length === 0) && !patron.test(JSON.stringify(lista.json)) && uno.status === 200 && fuera(uno.json).length === 0 && !patron.test(JSON.stringify(uno.json)), [lista.status, uno.status])

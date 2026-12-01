@@ -87,8 +87,13 @@ export interface ConfigInactividad {
  * inactividad. Roles solo cocina/bar → límite del KDS; cualquier otro rol (admin, mesero, cajero o
  * mezclados) → el general, que es el conservador.
  */
-export function limiteInactividadSeg(roles: readonly string[], cfg: ConfigInactividad): number | null {
-  const soloKds = roles.length > 0 && roles.every((r) => r === 'cocina' || r === 'bar')
+export function limiteInactividadSeg(
+  roles: readonly string[],
+  cfg: ConfigInactividad,
+  /** Sesión 29: false si sus permisos incluyen una pantalla de atención (POS, Pagos, Caja…). */
+  soloPermisosCocina = true,
+): number | null {
+  const soloKds = soloPermisosCocina && roles.length > 0 && roles.every((r) => r === 'cocina' || r === 'bar')
   const porMinuto = segundosPorMinuto()
   if (soloKds) {
     const m = cfg.kds === null || !Number.isFinite(cfg.kds) ? INACTIVIDAD_KDS_DEFECTO : cfg.kds

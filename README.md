@@ -24,7 +24,9 @@ No hay portal de clientes ni panel superadmin (el sistema es para un solo local)
 
 **Integración con Wibo (en planificación):** el cliente piloto vende con el tótem de Wibo, que es la entrada primaria de pedidos; SodaMaster es la secundaria. Hoy existe el método de pago `wibo` (registro de lo cobrado en el tótem, sin mover la caja), que el POS registra a mano con el botón «Enviar y Cobrar» (sesión 28: pregunta «¿ya fue pagado con Wibo?», también por ítems y con cobro en SodaMaster para el resto); con la caja cerrada (cambio de cajero o conteo de dinero) el efectivo se cobra «sin caja» con confirmación (sesión 29) y se suma a la próxima caja que se abra; la integración de pedidos por la API de Wibo no está construida y espera respuestas de Wibo. Ver `docs/wibo/`, el Bloque W y la sección 7 del [ROADMAP.md](ROADMAP.md) y «Integraciones externas» en [ARQUITECTURA.md](ARQUITECTURA.md).
 
-### Permisos por rol
+### Permisos por rol y por persona
+
+Lo que trae cada rol por defecto (el admin puede cambiarlo por persona con ticks en Usuarios → «Permisos de …»):
 
 | Módulo | Admin | Cajero | Mesero | Cocina | Bar |
 |---|---|---|---|---|---|
@@ -34,7 +36,7 @@ No hay portal de clientes ni panel superadmin (el sistema es para un solo local)
 | Pagos / Caja / Reportes | ✓ | ✓ | | | |
 | Inventario / Usuarios / Configuración | ✓ | | | | |
 
-Los `roles_adicionales` de cada usuario y los permisos especiales temporales amplían este acceso.
+Mesero, cocina y bar ven además Mermas. Desde la sesión 33 el admin marca por persona qué menús ve (Inicio, Mesas, POS, KDS, Pagos, Caja, Mermas, Reportes, Inventario) y qué acciones puede hacer (mesas, fusionar, abrir comanda, anular, cobrar, caja, pérdidas); «Restablecer según rol» vuelve a esta tabla. Finanzas, Usuarios y Configuración son siempre solo del admin. Los permisos temporales con vencimiento se suman encima. El servidor revisa el permiso en cada petición y el cambio rige sin volver a ingresar.
 
 ## Instalación local
 

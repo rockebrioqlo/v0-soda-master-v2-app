@@ -41,7 +41,7 @@ $guarda$;
 
 -- ─────────────────────────────── Usuarios y catálogo ───────────────────────────────
 
--- [base] + roles_adicionales y usuarios_email_norm_uk [ensureRolesAdicionalesSchema]
+-- [base] + roles_adicionales, usuarios_email_norm_uk y permisos (sesión 29) [ensureRolesAdicionalesSchema]
 CREATE TABLE soda_master.usuarios (
   id UUID NOT NULL DEFAULT gen_random_uuid(),
   email VARCHAR(255) NOT NULL,
@@ -52,6 +52,7 @@ CREATE TABLE soda_master.usuarios (
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   roles_adicionales TEXT[] NOT NULL DEFAULT '{}'::text[],
+  permisos TEXT[],
   CONSTRAINT usuarios_pkey PRIMARY KEY (id),
   CONSTRAINT usuarios_email_key UNIQUE (email),
   CONSTRAINT usuarios_rol_check CHECK (rol IN ('admin', 'cajero', 'mesero', 'cocina', 'bar'))

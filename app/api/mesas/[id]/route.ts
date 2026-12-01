@@ -4,7 +4,7 @@ import { MesaPatchPorIdSchema } from '@/lib/catalogo-http'
 import { IdRutaSchema, leerBody, leerParamsRuta } from '@/lib/validacion-http'
 import { respuestaDeError } from '@/lib/ordenes-http'
 
-// Esta ruta (por id) queda solo para el admin en la tabla del proxy; salón cambia el estado por PATCH /api/mesas.
+// Esta ruta (por id) exige `mesas.administrar` (sesión 29; antes solo admin); salón cambia el estado por PATCH /api/mesas.
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }

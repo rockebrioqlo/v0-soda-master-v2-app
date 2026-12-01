@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { db, ErrorOrden } from '@/lib/db'
-import { requireAcceso, requireSesion } from '@/lib/sesion'
+import { requireAcceso } from '@/lib/sesion'
 import { fechaYmd, leerConsulta, uuid } from '@/lib/validacion-http'
 import { verificarAutorizacionAdmin } from '@/lib/autorizacion-admin'
 
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     // Quien aplica el descuento es el usuario de la sesión, no un id del body.
-    const s = await requireSesion(request, ['admin', 'mesero', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const aplicador = s.usuario
     const parsed = DescuentoSchema.safeParse(await request.json().catch(() => null))

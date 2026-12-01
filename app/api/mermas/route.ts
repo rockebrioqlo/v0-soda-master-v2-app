@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { z } from 'zod'
-import { esAdminSesion, requireAcceso, requireSesion } from '@/lib/sesion'
+import { esAdminSesion, requireAcceso } from '@/lib/sesion'
 import { fechaYmd, leerBody, leerConsulta, uuid } from '@/lib/validacion-http'
 import { MermaPostSchema } from '@/lib/mermas-http'
 import { verificarAutorizacionAdmin } from '@/lib/autorizacion-admin'
@@ -52,7 +52,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     // Quien registra es el usuario de la sesión, no `registrado_por` del body.
-    const s = await requireSesion(request, ['admin', 'mesero', 'cocina', 'bar'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const usuario = s.usuario
     const parsed = await leerBody(request, MermaPostSchema, 'Datos de la merma')

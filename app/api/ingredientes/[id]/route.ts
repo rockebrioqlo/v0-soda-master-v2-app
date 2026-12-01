@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { esAdminSesion, requireAcceso, requireSesion } from '@/lib/sesion'
+import { esAdminSesion, requireAcceso } from '@/lib/sesion'
 import { BajaConMotivoSchema } from '@/lib/mermas-http'
 import { IngredientePatchSchema } from '@/lib/inventario-http'
 import { leerBody, respuestaDeError } from '@/lib/ordenes-http'
@@ -89,7 +89,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (!UUID_RE.test(id)) {
       return Response.json({ error: 'ID inválido', codigo: 'DATOS_INVALIDOS' }, { status: 400 })
     }
-    const s = await requireSesion(request, ['admin'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const parsed = await leerBody(request, IngredientePatchSchema, 'Datos del insumo')
     if (!parsed.ok) return parsed.respuesta

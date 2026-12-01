@@ -63,7 +63,7 @@ exports.correr = async function (ctx) {
   const panel = leer('components', 'cobro', 'panel-metodo-pago.tsx')
   const layout = leer('components', 'main-layout.tsx')
   const cajaPage = leer('components', 'caja-page.tsx')
-  check('el rol del cobro sin caja se comprueba en el servidor con los roles de la sesión (ROLES_COBRO_SIN_CAJA)', /tieneAlgunRol\(s\.usuario\.roles, ROLES_COBRO_SIN_CAJA\)/.test(ruta) && /sin_caja: z\.object\(\{ motivo: z\.enum\(MOTIVOS_SIN_CAJA\) \}\)\.strict\(\)/.test(ruta))
+  check('el cobro sin caja se comprueba en el servidor con los permisos de la sesión (PERMISO_COBRO_SIN_CAJA, sesión 29)', /tienePermisoSesion\(s\.usuario, PERMISO_COBRO_SIN_CAJA\)/.test(ruta) && /sin_caja: z\.object\(\{ motivo: z\.enum\(MOTIVOS_SIN_CAJA\) \}\)\.strict\(\)/.test(ruta))
   check('el cobro sin caja y la apertura comparten el candado de la transacción (pg_advisory_xact_lock con LOCK_CAJA)', (dbts.match(/pg_advisory_xact_lock\(\$\{LOCK_CAJA\}::bigint\)/g) || []).length === 2)
   check('abrirCaja es UNA transacción (sql.transaction) que asigna los pendientes', /async abrirCaja[\s\S]*?sql\.transaction\(consultas\)[\s\S]*?async registrarMovimientoCaja/.test(dbts))
   check('la apertura de caja pide la confirmación y responde 409 con los códigos SIN_CAJA_*', /SIN_CAJA_REQUERIDO/.test(rutaCaja) && /SIN_CAJA_CAMBIO/.test(rutaCaja))

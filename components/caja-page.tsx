@@ -102,7 +102,9 @@ function formatHora(iso: string) {
 }
 
 export function CajaPage() {
-  const { state } = useApp()
+  const { state, tienePermiso } = useApp()
+  // Sesión 29: abrir, cerrar, retiros y depósitos exigen `caja.operar`; sin él, la pantalla solo muestra la caja.
+  const puedeOperar = tienePermiso('caja.operar')
   const usuarioActual = state.usuarioActual
 
   const [cargando, setCargando] = useState(true)
@@ -373,16 +375,18 @@ export function CajaPage() {
                 </p>
               </div>
             )}
-            <Button
-              onClick={() => {
-                setConfirmaSinCaja(false)
-                void recargar()
-                setAbrirOpen(true)
-              }}
-              className="bg-amber-500 text-zinc-900 hover:bg-amber-400"
-            >
-              Abrir caja
-            </Button>
+            {puedeOperar && (
+              <Button
+                onClick={() => {
+                  setConfirmaSinCaja(false)
+                  void recargar()
+                  setAbrirOpen(true)
+                }}
+                className="bg-amber-500 text-zinc-900 hover:bg-amber-400"
+              >
+                Abrir caja
+              </Button>
+            )}
           </CardContent>
         </Card>
       )}
@@ -438,6 +442,7 @@ export function CajaPage() {
             </Card>
           </div>
 
+          {puedeOperar && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
@@ -477,6 +482,7 @@ export function CajaPage() {
               </Button>
             </div>
           </div>
+          )}
 
           <Card className="border-border bg-card">
             <CardHeader>

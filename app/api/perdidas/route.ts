@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { db } from '@/lib/db'
 import { fechaOHoy, leerConsulta } from '@/lib/validacion-http'
-import { requireSesion } from '@/lib/sesion'
+import { requireAcceso } from '@/lib/sesion'
 import { leerBody, respuestaDeError } from '@/lib/ordenes-http'
 import { PerdidaPostSchema } from '@/lib/cuentas-http'
 
@@ -18,7 +18,7 @@ import { PerdidaPostSchema } from '@/lib/cuentas-http'
 
 export async function GET(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const q = leerConsulta(request, z.object({ fecha: fechaOHoy.optional() }).strict())
     if (!q.ok) return q.respuesta
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
  */
 export async function POST(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const v = await leerBody(request, PerdidaPostSchema, 'Datos de la pérdida')
     if (!v.ok) return v.respuesta

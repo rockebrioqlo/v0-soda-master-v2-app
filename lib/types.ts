@@ -49,6 +49,13 @@ export interface Usuario {
    * `hasPermission` junto con el rol principal.
    */
   roles_adicionales?: Rol[]
+  /**
+   * Sesión 29: permisos por usuario (ids de `lib/permisos-catalogo.ts`). null = "según su rol"; un
+   * arreglo = los ticks personalizados. El admin tiene siempre todos.
+   */
+  permisos?: string[] | null
+  /** Solo en el usuario de la sesión: lo que rige (ticks o rol, más temporales vigentes). */
+  permisos_efectivos?: string[]
   activo: boolean
   intentosFallidos: number
   bloqueadoHasta: number | null
@@ -379,6 +386,8 @@ export interface AppState {
 
 export type AppAction =
   | { type: 'SET_USUARIO'; payload: Usuario | null }
+  | { type: 'REFRESCAR_PERMISOS'; payload: string[] }
+  | { type: 'PERMISOS_USUARIO'; payload: { id: string; permisos: string[] | null } }
   | { type: 'SET_MESAS'; payload: Mesa[] }
   | { type: 'ADD_MESA'; payload: Mesa }
   | { type: 'UPDATE_MESA'; payload: Mesa }

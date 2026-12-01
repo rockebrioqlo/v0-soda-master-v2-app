@@ -509,6 +509,7 @@ export function InventarioPage() {
           )}
         </div>
         <div className="flex flex-wrap gap-2">
+          {esAdmin && (
           <Button
             variant="outline"
             onClick={handleSeedRecetas}
@@ -518,6 +519,7 @@ export function InventarioPage() {
             <BookOpen className={cn('mr-2 h-4 w-4', seedingRecetas && 'animate-spin')} />
             {seedingRecetas ? 'Generando...' : 'Generar recetas base'}
           </Button>
+          )}
           <Button
             variant="outline"
             onClick={() => {
@@ -546,15 +548,21 @@ export function InventarioPage() {
           <TabsTrigger value="insumos" className="gap-2">
             <FlaskConical className="h-4 w-4" /> Insumos
           </TabsTrigger>
-          <TabsTrigger value="proveedores" className="gap-2">
-            <Truck className="h-4 w-4" /> Proveedores
-          </TabsTrigger>
-          <TabsTrigger value="compras" className="gap-2">
-            <ShoppingBag className="h-4 w-4" /> Compras
-          </TabsTrigger>
-          <TabsTrigger value="margenes" className="gap-2">
-            <TrendingUp className="h-4 w-4" /> Márgenes
-          </TabsTrigger>
+          {/* Sesión 29: Inventario es un tick, pero proveedores (datos personales), compras y márgenes (costos)
+              siguen solo para el admin (el servidor responde 403 a los demás). */}
+          {esAdmin && (
+            <>
+              <TabsTrigger value="proveedores" className="gap-2">
+                <Truck className="h-4 w-4" /> Proveedores
+              </TabsTrigger>
+              <TabsTrigger value="compras" className="gap-2">
+                <ShoppingBag className="h-4 w-4" /> Compras
+              </TabsTrigger>
+              <TabsTrigger value="margenes" className="gap-2">
+                <TrendingUp className="h-4 w-4" /> Márgenes
+              </TabsTrigger>
+            </>
+          )}
         </TabsList>
 
         <TabsContent value="productos" className="mt-4 space-y-6">
@@ -946,17 +954,21 @@ export function InventarioPage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="proveedores" className="mt-4">
-          <ProveedoresTab />
-        </TabsContent>
+        {esAdmin && (
+          <>
+            <TabsContent value="proveedores" className="mt-4">
+              <ProveedoresTab />
+            </TabsContent>
 
-        <TabsContent value="compras" className="mt-4">
-          <ComprasTab />
-        </TabsContent>
+            <TabsContent value="compras" className="mt-4">
+              <ComprasTab />
+            </TabsContent>
 
-        <TabsContent value="margenes" className="mt-4">
-          <MargenesTab />
-        </TabsContent>
+            <TabsContent value="margenes" className="mt-4">
+              <MargenesTab />
+            </TabsContent>
+          </>
+        )}
       </Tabs>
 
       {recetaProducto && (

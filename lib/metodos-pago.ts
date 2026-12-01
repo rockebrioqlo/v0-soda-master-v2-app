@@ -9,13 +9,13 @@
  *  - `tarjeta_manual`: tarjeta pasada en una máquina propia; SodaMaster solo registra el método.
  *  - `transferencia`: el dinero llega a la cuenta del local; no pasa por la caja.
  *  - `wibo`: pagado en el tótem de Wibo. SodaMaster NO recibe el dinero: exige una referencia o número de retiro,
- *    solo lo cobran los roles de `ROLES_METODO_WIBO`, queda en `auditoria_admin` y el reporte lo separa de lo
+ *    solo lo cobra quien tiene el permiso `PERMISO_METODO_WIBO` (`cobrar`, sesión 29), queda en `auditoria_admin` y el reporte lo separa de lo
  *    cobrado en SodaMaster (control de Pedro).
  *
  * Si cambias la lista de `METODOS_PAGO`, cambia también el CHECK `pagos_metodo_check` (en `ensurePagoSchema`
  * de `lib/db.ts` y en `scripts/sql/esquema-base.sql`): la prueba `cobro` compara los dos con esta lista.
  */
-import type { RolApi } from '@/lib/permisos-api'
+import type { Permiso } from '@/lib/permisos-api'
 
 export const METODOS_PAGO = ['efectivo', 'tarjeta', 'tarjeta_manual', 'transferencia', 'wibo'] as const
 export type MetodoPago = (typeof METODOS_PAGO)[number]
@@ -30,7 +30,8 @@ export const METODOS_PAGO_PERDIDA = ['efectivo', 'tarjeta', 'tarjeta_manual', 't
 export const METODOS_SIN_EFECTIVO: readonly MetodoPago[] = ['transferencia', 'tarjeta_manual', 'wibo']
 
 /** Quién puede registrar un pago con Wibo (roles efectivos: el principal más los adicionales). Se comprueba en el servidor. */
-export const ROLES_METODO_WIBO: readonly RolApi[] = ['admin', 'cajero']
+/** Sesión 29: un permiso (antes los roles admin y cajero, que son los que tienen `cobrar` por defecto). */
+export const PERMISO_METODO_WIBO: Permiso = 'cobrar'
 
 export const ETIQUETAS_METODO: Record<string, string> = {
   efectivo: 'Efectivo',

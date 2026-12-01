@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { requireSesion } from '@/lib/sesion'
+import { requireAcceso } from '@/lib/sesion'
 import { leerBody, respuestaDeError } from '@/lib/ordenes-http'
 import { AsignacionesSchema } from '@/lib/cuentas-http'
 
@@ -21,7 +21,7 @@ import { AsignacionesSchema } from '@/lib/cuentas-http'
  */
 export async function POST(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin', 'mesero', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const v = await leerBody(request, AsignacionesSchema, 'Asignaciones')
     if (!v.ok) return v.respuesta

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { db } from '@/lib/db'
 import { crearSesion, ipDePeticion, revocarSesionDePeticion } from '@/lib/sesion'
 import { exitoIntento, falloIntento, iniciarIntento } from '@/lib/intentos-login'
+import { permisosEfectivos } from '@/lib/permisos-api'
 
 const LoginSchema = z.object({
   email: z.string().trim().min(1).max(254),
@@ -33,9 +34,10 @@ export async function POST(request: Request) {
 
     // El éxito (reiniciar usuario + IP y devolver cupo) corre en paralelo con la apertura de la sesión: no suma
     // un viaje a la base al login. Si el dispositivo traía otra sesión, se cierra antes de abrir la nueva.
-    const [, cookie] = await Promise.all([
+    const [, cookie, temporales] = await Promise.all([
       exitoIntento(intento),
       revocarSesionDePeticion(request).then(() => crearSesion(usuario.id)),
+      db.permisosTemporalesVigentes(usuario.id),
     ])
 
     // Sesión 17 (K1): purga oportunista de sesiones y notificaciones de más de 90 días (hasta 200 de cada una).
@@ -43,7 +45,9 @@ export async function POST(request: Request) {
     // (un fallo solo queda en el log). Nunca toca una sesión vigente.
     after(() => db.purgarVencidos())
 
-    return Response.json(usuario, { headers: { 'Set-Cookie': cookie } })
+    // Sesión 29: lo que rige (ticks o permisos de su rol + temporales vigentes), para que la app muestre los menús.
+    const permisos_efectivos = permisosEfectivos({ ...usuario, temporales })
+    return Response.json({ ...usuario, permisos_efectivos }, { headers: { 'Set-Cookie': cookie } })
   } catch (error) {
     console.error('Login error:', error)
     return Response.json({ error: 'Error en servidor' }, { status: 500 })

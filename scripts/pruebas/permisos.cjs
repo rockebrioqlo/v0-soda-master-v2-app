@@ -1,6 +1,7 @@
 /**
  * Módulo `permisos` (sesiones 3 y 4, F16): sesión obligatoria, roles por ruta, sesión única por
  * usuario, seed cerrado y búsqueda de fugas de PIN o hashes en las respuestas GET de cada rol.
+ * Sesión 29: al final corre `permisos-usuario.cjs` (permisos por usuario: ticks, temporales y carreras).
  */
 const L = require('./lib.cjs')
 const { check, api } = L
@@ -65,7 +66,8 @@ exports.correr = async function (ctx) {
   check('sin sesión → 401', (await api(null, 'GET', '/api/items-orden?orden_id=' + L.UUID_FALSO)).status === 401)
 
   console.log('\n[permisos] C11 y F16: lista blanca de campos y bloqueo por PIN solo para el admin')
-  const PERMITIDOS = new Set(['id', 'email', 'nombre', 'rol', 'roles_adicionales', 'activo', 'created_at', 'updated_at', 'intentosFallidos', 'bloqueadoHasta'])
+  // Sesión 29: `permisos` (los ticks; null = según rol) y, solo en /auth/sesion, `permisos_efectivos`.
+  const PERMITIDOS = new Set(['id', 'email', 'nombre', 'rol', 'roles_adicionales', 'permisos', 'permisos_efectivos', 'activo', 'created_at', 'updated_at', 'intentosFallidos', 'bloqueadoHasta'])
   const lista = await api(admin, 'GET', '/api/usuarios')
   const idUsuario = (lista.json.find((u) => u.rol === 'mesero') || lista.json[0]).id
   const extras = new Set()
@@ -82,4 +84,7 @@ exports.correr = async function (ctx) {
   check('GET /api/usuarios?id=: admin lo ve con sus contadores y el mesero con el bloqueo en 0 y sin fecha', unoAdmin.status === 200 && typeof unoAdmin.json.intentosFallidos === 'number' && unoMesero.status === 200 && unoMesero.json.intentosFallidos === 0 && unoMesero.json.bloqueadoHasta === null, [unoAdmin.status, unoMesero.status])
   check('la lista completa para el mesero también va con el bloqueo enmascarado', listaMesero.json.every((u) => u.intentosFallidos === 0 && u.bloqueadoHasta === null))
   check('?id= sin sesión → 401 (antes respondía sin llamar a requireSesion) y con un id inválido → 400', (await api(null, 'GET', '/api/usuarios?id=' + idUsuario)).status === 401 && (await api(admin, 'GET', '/api/usuarios?id=hola')).status === 400 && (await api(admin, 'GET', '/api/usuarios?id=' + L.UUID_FALSO)).status === 404)
+
+  // Sesión 29: permisos por usuario.
+  await require('./permisos-usuario.cjs').correr(ctx)
 }

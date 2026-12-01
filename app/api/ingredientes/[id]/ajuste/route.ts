@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { requireSesion } from '@/lib/sesion'
+import { requireAcceso } from '@/lib/sesion'
 import { AjusteStockSchema } from '@/lib/inventario-http'
 import { leerBody, respuestaDeError } from '@/lib/ordenes-http'
 
@@ -13,7 +13,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!UUID_RE.test(id)) {
       return Response.json({ error: 'ID inválido', codigo: 'DATOS_INVALIDOS' }, { status: 400 })
     }
-    const s = await requireSesion(request, ['admin'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const parsed = await leerBody(request, AjusteStockSchema, 'Datos del ajuste')
     if (!parsed.ok) return parsed.respuesta

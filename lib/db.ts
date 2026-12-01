@@ -1768,6 +1768,12 @@ async function ensureRolesAdicionalesSchema(): Promise<void> {
     ALTER TABLE soda_master.usuarios
       ADD COLUMN IF NOT EXISTS roles_adicionales TEXT[] NOT NULL DEFAULT '{}'::text[]
   `
+  // Sesión 29: permisos por usuario. NULL = "según su rol" (lib/permisos-catalogo.ts); un arreglo = los ticks
+  // personalizados. Sin default: todos los usuarios existentes quedan con lo que les daba su rol.
+  await sql`
+    ALTER TABLE soda_master.usuarios
+      ADD COLUMN IF NOT EXISTS permisos TEXT[]
+  `
   // Sesión 14.5b-2 (F47): un email es único sin distinguir mayúsculas ni espacios en los bordes
   // (`verificarPIN` y el contador de bloqueo comparan igual). Idempotente. Si ya hubiera dos usuarios
   // que chocan al normalizar el índice no se crea: se avisa en el log y no se corrige nada por SQL.
@@ -2353,6 +2359,7 @@ export const db = {
     const result = await sql`
       SELECT u.id, u.email, u.nombre, u.rol,
              COALESCE(u.roles_adicionales, '{}'::text[]) AS roles_adicionales,
+             u.permisos,
              u.activo, u.created_at, u.updated_at,
              il.bloqueado_hasta AS bloqueado_hasta,
              COALESCE(il.fallidos, 0) AS fallidos
@@ -2376,6 +2383,7 @@ export const db = {
     const result = await sql`
       SELECT id, email, nombre, rol,
              COALESCE(roles_adicionales, '{}'::text[]) AS roles_adicionales,
+             permisos,
              activo, created_at, updated_at
       FROM soda_master.usuarios
       WHERE id = ${id}
@@ -2392,6 +2400,7 @@ export const db = {
     const result = await sql`
       SELECT id, email, nombre, pin_hash, rol,
              COALESCE(roles_adicionales, '{}'::text[]) AS roles_adicionales,
+             permisos,
              activo, created_at, updated_at
       FROM soda_master.usuarios
       WHERE lower(btrim(email)) = lower(btrim(${email})) AND activo = true
@@ -2500,6 +2509,49 @@ export const db = {
   },
 
   /**
+   * Sesión 29: guarda los ticks de un usuario (`permisos`: ids del catálogo ya validados, o null = "según su
+   * rol"). Un admin no se edita (tiene todos): 409 PERMISOS_ADMIN_FIJOS. Comprobación, cambio y auditoría en
+   * UN statement (lib/usuarios-sql.ts). Rige en la petición siguiente del usuario (se lee en cada petición).
+   */
+  async actualizarPermisosUsuario(
+    id: string,
+    permisos: string[] | null,
+    actor: ActorAuditoria,
+  ): Promise<
+    | { ok: true; permisos: string[] | null }
+    | { ok: false; status: 404 | 409; codigo: 'USUARIO_NO_ENCONTRADO' | 'PERMISOS_ADMIN_FIJOS'; error: string }
+  > {
+    await ensureRolesAdicionalesSchema()
+    await ensureAuditoriaAdminTable()
+    const sql = getSql()
+    const filas = (await sql.query(SQL_USUARIOS.permisos, [id, permisos, actor.id, actor.nombre, actor.rol])) as any[]
+    const f = filas[0]
+    if (!f || Number(f.existe) === 0) {
+      return { ok: false, status: 404, codigo: 'USUARIO_NO_ENCONTRADO', error: 'El usuario no existe.' }
+    }
+    if (Number(f.aplicado) === 0) {
+      return {
+        ok: false,
+        status: 409,
+        codigo: 'PERMISOS_ADMIN_FIJOS',
+        error: 'Un administrador tiene siempre todos los permisos: sus ticks no se editan.',
+      }
+    }
+    return { ok: true, permisos: Array.isArray(f.permisos) ? f.permisos.map(String) : null }
+  },
+
+  /** Sesión 29: tipos de los permisos temporales vigentes de un usuario (para el login). */
+  async permisosTemporalesVigentes(usuarioId: string): Promise<string[]> {
+    await ensurePermisosEspecialesTable()
+    const sql = getSql()
+    const rows = (await sql`
+      SELECT tipo FROM soda_master.permisos_especiales
+      WHERE usuario_id = ${usuarioId}::uuid AND revocado = false AND valido_hasta > now()
+    `) as Array<{ tipo: string }>
+    return rows.map((r) => String(r.tipo))
+  },
+
+  /**
    * Borra un usuario SIN historial (F50, 14.5b-3). Un usuario con historial (ver REFERENCIAS_HISTORIAL)
    * responde 409 USUARIO_CON_HISTORIAL: hay que desactivarlo. Uno mismo → 409 AUTO_MODIFICACION; el último
    * admin activo → 409 ULTIMO_ADMIN. Comprobación y borrado en UN statement; las notificaciones del usuario
@@ -2571,14 +2623,17 @@ export const db = {
    * de inactividad configurados, todo en una sola consulta (F42; lib/sesion.ts decide).
    */
   async getSesionPorToken(tokenHash: string): Promise<{
-    usuario: Usuario & { sesion_id: string }
+    usuario: Usuario & { sesion_id: string; temporales: string[] }
     tope_vencido: boolean
     inactivo_seg: number
     cfg: { general: number | null; kds: number | null }
   } | null> {
     await ensureSesionesSchema()
     await ensureRolesAdicionalesSchema()
+    await ensurePermisosEspecialesTable()
     const sql = getSql()
+    // Sesión 29: los permisos (ticks y temporales vigentes) se leen en la MISMA consulta: frescos en cada
+    // petición, sin un viaje más a la base.
     const rows = await sql`
       SELECT s.id AS sesion_id,
              (s.expira <= now()) AS tope_vencido,
@@ -2587,6 +2642,11 @@ export const db = {
              (SELECT valor FROM soda_master.configuracion WHERE clave = 'sesion_inactividad_kds_min') AS cfg_kds,
              u.id, u.email, u.nombre, u.rol,
              COALESCE(u.roles_adicionales, '{}'::text[]) AS roles_adicionales,
+             u.permisos,
+             ARRAY(
+               SELECT pe.tipo FROM soda_master.permisos_especiales pe
+               WHERE pe.usuario_id = u.id AND pe.revocado = false AND pe.valido_hasta > now()
+             ) AS temporales,
              u.activo, u.created_at, u.updated_at
       FROM soda_master.sesiones s
       JOIN soda_master.usuarios u ON u.id = s.usuario_id
@@ -2603,7 +2663,11 @@ export const db = {
       return Number.isFinite(n) ? n : null
     }
     return {
-      usuario: { ...mapUsuario(row), sesion_id: String(row.sesion_id) },
+      usuario: {
+        ...mapUsuario(row),
+        sesion_id: String(row.sesion_id),
+        temporales: Array.isArray(row.temporales) ? row.temporales.map(String) : [],
+      },
       tope_vencido: row.tope_vencido === true,
       inactivo_seg: Number(row.inactivo_seg) || 0,
       cfg: { general: numero(row.cfg_general), kds: numero(row.cfg_kds) },
@@ -3451,6 +3515,8 @@ export const db = {
     mesa_id: string
     /** Siempre el usuario de la sesión (la ruta lo pone; nunca viene del body). */
     usuario_id: string
+    /** Sesión 29: si el usuario de la sesión tiene `comandas.abrir_mesa` (lo calcula la ruta). */
+    puede_abrir_mesa: boolean
     estado?: 'pendiente' | 'en_cocina'
     notas?: string | null
   }) {
@@ -3458,7 +3524,7 @@ export const db = {
     await ensureMesasSchema() // sesión 32 (W5): la apertura consulta `mesas.fusionada_con`
     const sql = getSql()
     const estadoInicial = orden.estado === 'pendiente' ? 'pendiente' : 'en_cocina'
-    await this.validarAperturaMesa(orden.mesa_id, orden.usuario_id)
+    await this.validarAperturaMesa(orden.mesa_id, orden.puede_abrir_mesa)
 
     // Sesión 8 (B1): todo bajo el lock de la mesa en una transacción. Limpia solo las comandas
     // vacías de más de 2 minutos (nunca la recién creada por otra request), verifica que no haya
@@ -3482,10 +3548,11 @@ export const db = {
   },
 
   /**
-   * Antes de abrir una mesa: la mesa existe y, si quien abre es un cajero, tiene un permiso
-   * vigente `apertura_mesa` o un rol adicional de mesero (se valida en el servidor).
+   * Antes de abrir una mesa: la mesa existe y quien abre tiene el permiso `comandas.abrir_mesa` (sesión 29:
+   * tick, permiso de su rol o temporal vigente; antes era una regla fija para el cajero). La ruta lo calcula
+   * con los permisos frescos de la sesión.
    */
-  async validarAperturaMesa(mesa_id: string, usuario_id: string) {
+  async validarAperturaMesa(mesa_id: string, puedeAbrirMesa: boolean) {
     const sql = getSql()
     const mesaRows = (await sql`
       SELECT 1 FROM soda_master.mesas WHERE id = ${mesa_id}::uuid
@@ -3493,40 +3560,13 @@ export const db = {
     if (mesaRows.length === 0) {
       throw new ErrorOrden('MESA_NO_ENCONTRADA', 404, 'La mesa no existe.')
     }
-
-    // Control de acceso por rol: meseros/administradores/admins pueden
-    // abrir mesa sin restricción. Para que un CAJERO pueda hacerlo
-    // necesita o bien tener `mesero` como rol adicional permanente, o
-    // bien que el admin le haya otorgado el permiso especial temporal
-    // `apertura_mesa`. Esto se valida server-side para que ninguna
-    // vista pueda saltearse la regla.
-    if (usuario_id) {
-      await ensureRolesAdicionalesSchema()
-      const usuarios = (await sql`
-        SELECT rol, COALESCE(roles_adicionales, '{}'::text[]) AS roles_adicionales
-        FROM soda_master.usuarios WHERE id = ${usuario_id}
-      `) as Array<{ rol: string | null; roles_adicionales: string[] }>
-      const rol = (usuarios[0]?.rol || '').toLowerCase()
-      const adicionales = (usuarios[0]?.roles_adicionales || []).map((r) =>
-        String(r).toLowerCase(),
+    if (!puedeAbrirMesa) {
+      throw new ErrorOrden(
+        'PERMISO_APERTURA_MESA',
+        403,
+        'No tienes permiso para abrir una comanda en una mesa libre. Pídele al administrador que te lo marque o te dé un permiso temporal.',
       )
-      const tieneRolApertura =
-        ['mesero', 'admin', 'administrador'].includes(rol) ||
-        adicionales.some((r) =>
-          ['mesero', 'admin', 'administrador'].includes(r),
-        )
-      if (rol === 'cajero' && !tieneRolApertura) {
-        const permitido = await this.tienePermisoEspecial(usuario_id, 'apertura_mesa')
-        if (!permitido) {
-          throw new ErrorOrden(
-            'PERMISO_APERTURA_MESA',
-            403,
-            'El cajero no tiene un permiso vigente para abrir mesas. Pídele al administrador que le otorgue un permiso temporal (o un rol adicional de mesero permanente).',
-          )
-        }
-      }
     }
-
   },
 
   async getOrdenById(id: string): Promise<Orden | null> {
@@ -4053,6 +4093,8 @@ export const db = {
     mesa_id?: string
     orden_id?: string
     usuario_id?: string
+    /** Sesión 29: solo hace falta al abrir una mesa (`mesa_id`); lo calcula la ruta. */
+    puede_abrir_mesa?: boolean
     notas?: string | null
     enviar?: boolean
     items: Array<{
@@ -4098,7 +4140,7 @@ export const db = {
       }
     } else {
       if (!input.usuario_id) throw new ErrorOrden('SESION_REQUERIDA', 401, 'Sesión requerida')
-      await this.validarAperturaMesa(input.mesa_id!, input.usuario_id)
+      await this.validarAperturaMesa(input.mesa_id!, input.puede_abrir_mesa === true)
     }
 
     const defs = await leerDefProductos(input.items.map((i) => i.producto_id))

@@ -9,6 +9,7 @@
  *   bloqueo); al cambiar el de otro usuario no se pide.
  */
 import { z } from 'zod'
+import { PERMISOS } from '@/lib/permisos-api'
 
 export const ROLES_USUARIO = ['admin', 'administrador', 'mesero', 'cocina', 'bar', 'cajero'] as const
 
@@ -48,3 +49,13 @@ export const UsuarioPatchSchema = z
     message: 'pin_actual solo va junto con pin',
     path: ['pin_actual'],
   })
+
+/**
+ * Sesión 29: `PUT /api/usuarios/[id]/permisos`. `permisos` = los ticks (solo ids del catálogo, sin repetidos
+ * de más; uno desconocido es 400) o `null` = "restablecer según rol". Nada más (`.strict()`).
+ */
+export const UsuarioPermisosSchema = z
+  .object({
+    permisos: z.array(z.enum(PERMISOS)).max(PERMISOS.length * 2).nullable(),
+  })
+  .strict()

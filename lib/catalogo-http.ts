@@ -4,6 +4,7 @@
  * su nombre. Quién actúa (otorgado_por, revocado_por, usuario_id…) sale de la sesión, nunca del body.
  */
 import { z } from 'zod'
+import { PERMISOS } from '@/lib/permisos-api'
 import { uuid } from '@/lib/validacion-http'
 import { normalizarNombreMesa } from '@/lib/mesas-nombre'
 
@@ -156,7 +157,9 @@ export const PermisosDescuentoSchema = z
 export const PermisoEspecialPostSchema = z
   .object({
     usuario_id: uuid,
-    tipo: z.enum(['apertura_mesa']),
+    // Sesión 29 (opción B): cualquier permiso del catálogo por un tiempo; `apertura_mesa` es el tipo antiguo
+    // (equivale a `comandas.abrir_mesa`).
+    tipo: z.enum([...PERMISOS, 'apertura_mesa']),
     valido_hasta: z.string().datetime({ offset: true }),
     motivo: texto(300).nullish(),
   })

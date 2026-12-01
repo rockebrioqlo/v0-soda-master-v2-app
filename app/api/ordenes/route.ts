@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { z } from 'zod'
-import { esAdminSesion, requireAcceso, requireSesion } from '@/lib/sesion'
+import { esAdminSesion, requireAcceso, tienePermisoSesion } from '@/lib/sesion'
 import { booleanoConsulta, fechaOHoy, leerConsulta, limite as limiteConsulta, uuid } from '@/lib/validacion-http'
 import { manejarPatchOrden } from '@/lib/ordenes-patch'
 import { IdSchema, OrdenPostSchema, leerBody, respuestaDeError } from '@/lib/ordenes-http'
@@ -55,16 +55,16 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin', 'mesero', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const parsed = await leerBody(request, OrdenPostSchema, 'Datos de la orden')
     if (!parsed.ok) return parsed.respuesta
-    // Quien abre la comanda es el usuario de la sesión: crearOrden usa este
-    // id para decidir si un cajero puede abrir mesa (apertura_mesa). Los
-    // montos arrancan en 0 y los calcula el servidor al agregar ítems.
+    // Quien abre la comanda es el usuario de la sesión; abrir una mesa libre exige `comandas.abrir_mesa`
+    // (sesión 29). Los montos arrancan en 0 y los calcula el servidor al agregar ítems.
     const newOrden = await db.crearOrden({
       mesa_id: parsed.datos.mesa_id,
       usuario_id: s.usuario.id,
+      puede_abrir_mesa: tienePermisoSesion(s.usuario, 'comandas.abrir_mesa'),
       estado: parsed.datos.estado,
       notas: parsed.datos.notas,
     })
@@ -84,7 +84,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const s = await requireSesion(request, ['admin', 'mesero', 'cajero'])
+    const s = await requireAcceso(request)
     if (!s.ok) return s.respuesta
     const parsed = await leerBody(request, IdSchema, 'Datos de la orden')
     if (!parsed.ok) return parsed.respuesta
