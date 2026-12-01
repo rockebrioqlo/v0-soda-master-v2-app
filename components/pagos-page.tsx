@@ -188,6 +188,9 @@ export function PagosPage() {
     setPendingPartialPay(null)
     // C9: el efectivo recibido pertenece a la comanda que se estaba cobrando
     setEfectivoRecibido('')
+    // F74: el método y la referencia también pertenecen a la comanda anterior (no arrastrar «Wibo» a la mesa siguiente)
+    setMetodoPago('efectivo')
+    setReferenciaPago('')
   }, [selectedComandaId])
 
   // Hidrata `asignaciones` (borrador local) desde `items_orden.cuenta_persona_id`.

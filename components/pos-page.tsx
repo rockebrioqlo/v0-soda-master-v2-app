@@ -949,8 +949,16 @@ export function POSPage() {
     (descuentoTipo === 'porcentaje' && valorEsValido && valorNumDescuento > (permisoActual?.limiteMax ?? 0)) ||
     descuentoTipo === 'cortesia_total'
 
+  // F77: el servidor exige el uuid de una orden guardada; con la comanda sin enviar (id temporal) no se ofrece el descuento.
+  const MENSAJE_DESCUENTO_SIN_ENVIAR = 'Envía la comanda para aplicar un descuento'
+  const descuentoDisponible = !!currentComanda && isPersistedId(currentComanda.id)
+
   const handleOpenDescuento = () => {
     if (!usuarioActual) return
+    if (!currentComanda || !isPersistedId(currentComanda.id)) {
+      showToast(MENSAJE_DESCUENTO_SIN_ENVIAR, 'info')
+      return
+    }
     if (tieneDescuento && currentComanda) {
       setDescuentoTipo((currentComanda.tipoDescuento as TipoDescuento) || 'porcentaje')
       setDescuentoValor(String(currentComanda.descuento))
@@ -1511,10 +1519,14 @@ export function POSPage() {
             <div className="mt-4 grid grid-cols-2 gap-2">
               <Button variant="outline" className="border-border"
                 onClick={handleOpenDescuento}
-                disabled={!currentComanda || currentComanda.items.length === 0}>
+                title={descuentoDisponible ? undefined : MENSAJE_DESCUENTO_SIN_ENVIAR}
+                disabled={!currentComanda || currentComanda.items.length === 0 || !descuentoDisponible}>
                 <Percent className="mr-2 h-4 w-4" />
                 {tieneDescuento ? 'Editar descuento' : 'Aplicar descuento'}
               </Button>
+              {!descuentoDisponible && currentComanda && currentComanda.items.length > 0 && (
+                <p className="col-span-2 text-xs text-muted-foreground" role="note">{MENSAJE_DESCUENTO_SIN_ENVIAR}</p>
+              )}
               <Button variant="outline" className="border-border"
                 onClick={handlePrintTicket}
                 disabled={!currentComanda || currentComanda.items.length === 0}>
@@ -1771,11 +1783,15 @@ export function POSPage() {
                   variant="outline"
                   className="min-h-[48px] border-border"
                   onClick={handleOpenDescuento}
-                  disabled={!currentComanda || currentComanda.items.length === 0}
+                  title={descuentoDisponible ? undefined : MENSAJE_DESCUENTO_SIN_ENVIAR}
+                  disabled={!currentComanda || currentComanda.items.length === 0 || !descuentoDisponible}
                 >
                   <Percent className="mr-2 h-4 w-4" />
                   {tieneDescuento ? 'Editar' : 'Descuento'}
                 </Button>
+                {!descuentoDisponible && currentComanda && currentComanda.items.length > 0 && (
+                  <p className="col-span-2 text-xs text-muted-foreground" role="note">{MENSAJE_DESCUENTO_SIN_ENVIAR}</p>
+                )}
                 <Button
                   variant="outline"
                   className="min-h-[48px] border-border"

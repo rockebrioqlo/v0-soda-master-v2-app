@@ -60,6 +60,14 @@ exports.correr = async function (ctx) {
   check('Pagos y el diálogo usan el MISMO panel de método y las mismas reglas (sin duplicar la validación de la referencia)', /PanelMetodoPago/.test(pagos) && /PanelMetodoPago/.test(dialogo) && !/referenciaPagoValida\(/.test(pagos) && !/referenciaPagoValida\(/.test(dialogo) && /motivoCobroNoConfirmable/.test(pagos) && /motivoCobroNoConfirmable/.test(dialogo))
   check('el panel compartido no ofrece Wibo en el POS (ya se preguntó) y, con la caja cerrada, el efectivo es un cobro sin caja con confirmación (W6b), ya no queda desactivado', /METODOS_COBRO_POS = \['efectivo', 'transferencia', 'tarjeta_manual'\]/.test(dialogo) && /Sin caja/.test(panel) && !/Abre la caja/.test(panel) && !/disabled=\{efectivoSinCaja\}/.test(panel))
   check('el diálogo cobra solo por crearPagoApi (nunca manda usuario, rol ni montos calculados por el servidor)', !/usuario_id|\busuario:|\brol:|fetch\('\/api\/pagos'/.test(dialogo) && !/usuario_id/.test(reglas))
+  // Bloque «cobro en pantalla» (F77 y F74)
+  const botonesDescuento = pos.match(/onClick=\{handleOpenDescuento\}[\s\S]{0,260}?<Percent/g) || []
+  check('F77: los 2 botones de descuento del POS (escritorio y móvil) se deshabilitan sin id guardado y dicen por qué', botonesDescuento.length === 2 && botonesDescuento.every((b) => /!descuentoDisponible/.test(b) && /MENSAJE_DESCUENTO_SIN_ENVIAR/.test(b)), { n: botonesDescuento.length })
+  check('F77: descuentoDisponible sale de isPersistedId y handleOpenDescuento no abre el diálogo con id temporal', /const descuentoDisponible = !!currentComanda && isPersistedId\(currentComanda\.id\)/.test(pos) && /const handleOpenDescuento = \(\) => \{[\s\S]{0,200}!isPersistedId\(currentComanda\.id\)\) \{\s*showToast\(MENSAJE_DESCUENTO_SIN_ENVIAR/.test(pos) && /Envía la comanda para aplicar un descuento/.test(pos))
+  const efectoComanda = (pagos.match(/useEffect\(\(\) => \{[\s\S]*?\}, \[selectedComandaId\]\)/) || [''])[0]
+  check('F74: el efecto de selectedComandaId de Pagos reinicia el método a efectivo y la referencia a vacío', /setMetodoPago\('efectivo'\)/.test(efectoComanda) && /setReferenciaPago\(''\)/.test(efectoComanda), { efectoComanda: efectoComanda.length })
+  const dTmp = await api(admin, 'POST', '/api/descuentos', { orden_id: 'tmp-123', tipo: 'porcentaje', valor: 10, motivo: ctx.marca })
+  check('F77: el servidor sigue exigiendo el uuid de una orden guardada (id temporal → 400)', dTmp.status === 400, dTmp)
   check('el reintento del cobro no vuelve a enviar la comanda (onEnviar solo se llama al responder la pregunta de Wibo)', (dialogo.match(/onEnviar\(\)/g) || []).length === 1)
 
   // ───────────── cada método ─────────────
