@@ -21,6 +21,7 @@ const MODULOS = {
   registro: require('./registro-corte.cjs'),
   mermas: require('./mermas-item.cjs'),
   'cobro-sin-caja': require('./cobro-sin-caja.cjs'),
+  'caja-atomica': require('./caja-atomica.cjs'),
   kds: require('./kds.cjs'),
   sesion: require('./sesion.cjs'),
   usuarios: require('./usuarios.cjs'),
@@ -34,8 +35,8 @@ const MODULOS = {
 }
 // `unidades` ya corre dentro de `stock` (la sesión 11 toca stock) y `registro` (sesión 14b, F19) dentro de `stock`
 // (los cortes) y de `asignaciones` (los clones); `mermas` (sesión 14c, F21) también corre dentro de `stock`:
-// solo se piden por nombre para correrlos solos. `cobro-sin-caja` (sesión 29, W6b) corre dentro de `cobro`.
-const SOLO_POR_NOMBRE = ['unidades', 'registro', 'mermas', 'cobro-sin-caja']
+// solo se piden por nombre para correrlos solos. `cobro-sin-caja` (sesión 29, W6b) y `caja-atomica` (sesión 30, F79) corren dentro de `cobro`.
+const SOLO_POR_NOMBRE = ['unidades', 'registro', 'mermas', 'cobro-sin-caja', 'caja-atomica']
 
 ;(async () => {
   const t0 = Date.now()

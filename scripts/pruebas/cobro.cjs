@@ -321,6 +321,10 @@ exports.correr = async function (ctx) {
   if (sinCaja) await require('./caja-cierre.cjs').correr(ctx)
   await L.limpiarMesas(ctx)
 
+  // Sesión 30 (F79): el cierre de caja es atómico (cobros, retiros y depósitos concurrentes nunca quedan fuera de lo contado).
+  await require('./caja-atomica.cjs').correr(ctx)
+  await L.limpiarMesas(ctx)
+
   // Sesión 27 (W2): transferencia, tarjeta manual y pagado con Wibo.
   await require('./metodos-pago.cjs').correr(ctx)
   await L.limpiarMesas(ctx)

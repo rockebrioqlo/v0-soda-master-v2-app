@@ -8144,34 +8144,51 @@ export const db = {
   }): Promise<any> {
     await ensureCajaSchema()
     const sql = getSql()
-    let cajaId = input.caja_id
-    if (!cajaId) {
-      const abierta = await this.getCajaAbierta()
-      if (!abierta) {
-        const err: any = new Error('No hay caja abierta')
-        err.code = 'CAJA_NO_ABIERTA'
-        throw err
-      }
-      cajaId = abierta.id
-    }
+    // sin `caja_id` el INSERT toma la caja abierta (como máximo hay una); con él, solo esa si sigue abierta
+    const cajaId = input.caja_id ?? null
     const monto = Number(input.monto)
     if (!Number.isFinite(monto) || monto <= 0) {
       throw new Error('monto inválido')
     }
+    // F79 (sesión 30): UN solo statement que toma la caja abierta con `FOR SHARE` (el mismo candado del cobro en efectivo)
+    // e inserta sobre ella. Un cierre concurrente la bloquea con `FOR UPDATE`: o el movimiento entra antes y se cuenta en
+    // el esperado, o espera, ve la caja cerrada y no inserta nada (409). Nunca queda un movimiento en una caja ya cerrada.
     const rows = (await sql`
+      WITH c AS (
+        SELECT id FROM soda_master.cajas
+        WHERE estado = 'abierta' AND (${cajaId}::uuid IS NULL OR id = ${cajaId}::uuid)
+        FOR SHARE
+      )
       INSERT INTO soda_master.movimientos_caja
         (caja_id, tipo, monto, pago_id, usuario_id, usuario_nombre, descripcion)
-      VALUES
-        (${cajaId}::uuid, ${input.tipo}, ${monto},
-         ${input.pago_id ? `${input.pago_id}` : null}::uuid,
-         ${input.usuario_id ? `${input.usuario_id}` : null}::uuid,
-         ${input.usuario_nombre ?? null},
-         ${input.descripcion ?? null})
+      SELECT c.id, ${input.tipo}::text, ${monto}::numeric,
+             ${input.pago_id ? `${input.pago_id}` : null}::uuid,
+             ${input.usuario_id ? `${input.usuario_id}` : null}::uuid,
+             ${input.usuario_nombre ?? null}::text,
+             ${input.descripcion ?? null}::text
+      FROM c
       RETURNING *
     `) as any[]
+    if (!rows[0]) {
+      const err: any = new Error('No hay caja abierta')
+      err.code = 'CAJA_NO_ABIERTA'
+      throw err
+    }
     return rows[0]
   },
 
+  /**
+   * Cierra la caja en UNA transacción (F79, sesión 30). Antes eran varios `await` sueltos (leer, calcular el esperado,
+   * `UPDATE`, insertar el cierre) y un cobro en efectivo que entraba en medio quedaba en la caja ya cerrada sin contarse
+   * en su diferencia. Ahora:
+   *  1. `SELECT … FOR UPDATE` de la caja abierta: espera a los cobros y movimientos en curso (todos toman `FOR SHARE` sobre
+   *     esa fila) y deja esperando a los que lleguen después; esos, al despertar, ven la caja cerrada (409 `CAJA_CERRADA`).
+   *  2. `assert_cobro`: si la caja ya no estaba abierta (cierre doble), `CAJA_YA_CERRADA`.
+   *  3. `UPDATE` que calcula el esperado en SQL. Va en un statement APARTE del candado a propósito: en READ COMMITTED un
+   *     statement fija su visión al empezar, y uno que esperara el candado no vería lo que se confirmó mientras esperaba.
+   *  4. El movimiento `cierre`, en la misma transacción.
+   * El esperado es fondo + venta_efectivo + deposito − vuelto − retiro (lo mismo que `getCajaConResumen`).
+   */
   async cerrarCaja(input: {
     caja_id: string
     usuario_id: string
@@ -8181,50 +8198,61 @@ export const db = {
   }): Promise<any> {
     await ensureCajaSchema()
     const sql = getSql()
-    const cajaRows = (await sql`
-      SELECT * FROM soda_master.cajas WHERE id = ${input.caja_id}::uuid
-    `) as any[]
-    const caja = cajaRows[0]
-    if (!caja) throw new Error('Caja no encontrada')
-    if (caja.estado === 'cerrada') {
+    const yaCerrada = (): never => {
       const err: any = new Error('La caja ya está cerrada')
       err.code = 'CAJA_YA_CERRADA'
       throw err
     }
+    const cajaRows = (await sql`
+      SELECT id, estado FROM soda_master.cajas WHERE id = ${input.caja_id}::uuid
+    `) as any[]
+    const caja = cajaRows[0]
+    if (!caja) throw new Error('Caja no encontrada')
+    if (caja.estado === 'cerrada') yaCerrada()
     const contado = Number(input.efectivo_contado)
     if (!Number.isFinite(contado) || contado < 0) {
       throw new Error('efectivo_contado inválido')
     }
-    const detalle = await this.getCajaConResumen(input.caja_id)
-    const esperado = detalle?.resumen?.efectivo_esperado ?? 0
-    const diferencia = contado - esperado
-    const rows = (await sql`
-      UPDATE soda_master.cajas
-      SET estado = 'cerrada',
-          cerrada_en = now(),
-          usuario_cierre_id = ${input.usuario_id}::uuid,
-          usuario_cierre_nombre = ${input.usuario_nombre},
-          efectivo_contado = ${contado},
-          diferencia = ${diferencia},
-          notas = COALESCE(${input.notas ?? null}, notas)
-      WHERE id = ${input.caja_id}::uuid AND estado = 'abierta'
-      RETURNING *
-    `) as any[]
-    if (!rows[0]) {
-      // Perdió la carrera con otro cierre: mismo 409 que el cierre en serie.
-      const err: any = new Error('La caja ya está cerrada')
-      err.code = 'CAJA_YA_CERRADA'
+    const C = input.caja_id
+    let resultados: any[][]
+    try {
+      resultados = (await sql.transaction([
+        sql`SELECT id FROM soda_master.cajas WHERE id = ${C}::uuid AND estado = 'abierta' FOR UPDATE`,
+        sql`SELECT soda_master.assert_cobro(
+              EXISTS (SELECT 1 FROM soda_master.cajas WHERE id = ${C}::uuid AND estado = 'abierta'),
+              'CAJA_YA_CERRADA')`,
+        sql`WITH e AS (
+              SELECT COALESCE(SUM(CASE WHEN tipo IN ('venta_efectivo', 'deposito') THEN monto
+                                       WHEN tipo IN ('vuelto', 'retiro') THEN -monto
+                                       ELSE 0 END), 0) AS neto
+              FROM soda_master.movimientos_caja WHERE caja_id = ${C}::uuid
+            )
+            UPDATE soda_master.cajas c
+            SET estado = 'cerrada',
+                cerrada_en = now(),
+                usuario_cierre_id = ${input.usuario_id}::uuid,
+                usuario_cierre_nombre = ${input.usuario_nombre},
+                efectivo_contado = ${contado}::numeric,
+                diferencia = ${contado}::numeric - (c.fondo_inicial + e.neto),
+                notas = COALESCE(${input.notas ?? null}::text, c.notas)
+            FROM e
+            WHERE c.id = ${C}::uuid AND c.estado = 'abierta'
+            RETURNING c.*, (c.fondo_inicial + e.neto) AS esperado_calculado`,
+        sql`INSERT INTO soda_master.movimientos_caja
+              (caja_id, tipo, monto, usuario_id, usuario_nombre, descripcion)
+            SELECT c.id, 'cierre', c.efectivo_contado, ${input.usuario_id}::uuid, ${input.usuario_nombre},
+                   'Cierre — esperado ' || trim_scale(c.efectivo_contado - c.diferencia)::text
+                   || ', contado ' || trim_scale(c.efectivo_contado)::text
+                   || ', diferencia ' || trim_scale(c.diferencia)::text
+            FROM soda_master.cajas c WHERE c.id = ${C}::uuid`,
+      ])) as any[][]
+    } catch (err: any) {
+      if (`${err?.message ?? ''} ${err?.code ?? ''}`.includes('CAJA_YA_CERRADA')) yaCerrada()
       throw err
     }
-    await sql`
-      INSERT INTO soda_master.movimientos_caja
-        (caja_id, tipo, monto, usuario_id, usuario_nombre, descripcion)
-      VALUES
-        (${input.caja_id}::uuid, 'cierre', ${contado}, ${input.usuario_id}::uuid,
-         ${input.usuario_nombre},
-         ${'Cierre — esperado ' + esperado + ', contado ' + contado + ', diferencia ' + diferencia})
-    `
-    return { caja: rows[0], esperado, diferencia }
+    const { esperado_calculado, ...cerrada } = resultados[2][0]
+    const esperado = Number(esperado_calculado)
+    return { caja: cerrada, esperado, diferencia: Number(cerrada.diferencia) }
   },
 
   async getHistorialCajas(limite = 30): Promise<any[]> {
