@@ -313,6 +313,14 @@ async function limpiarMesas(ctx, numeros = MESAS) {
       if (c.status !== 200) await cerrarOrden(ctx, o.id)
     }
   }
+  await separarFusiones(ctx, numeros)
+}
+
+/** Sesión 32 (W5): separa las fusiones de las mesas de prueba (y de las que creó una prueba); sin comandas activas, ya canceladas arriba. */
+async function separarFusiones(ctx, numeros = MESAS) {
+  const ids = await ctx.db`SELECT id FROM soda_master.mesas
+    WHERE fusionada_con IS NOT NULL AND (numero = ANY(${numeros}) OR id = ANY(${ctx.mesasPrueba || []}::uuid[]))`
+  for (const m of ids) await api(ctx.admin, 'POST', '/api/mesas/fusion/separar', { mesa_id: m.id })
 }
 
 /** Cobra con tarjeta lo que quede sin pagar (flujo normal) para cerrar una orden de prueba. */

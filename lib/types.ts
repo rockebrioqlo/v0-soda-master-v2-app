@@ -77,6 +77,12 @@ export interface Mesa {
   capacidad: number
   estado: EstadoMesa
   area?: string
+  /** Sesión 32 (W5): id de la mesa principal si esta mesa está fusionada con otra (NULL si no lo está o si es la principal). */
+  fusionada_con?: string | null
+  /** Sesión 32 (W5): true si esta mesa es la principal de una fusión (otras mesas apuntan a ella). */
+  fusion_principal?: boolean
+  /** Sesión 32 (W5): estado de la última orden de la mesa (la pantalla distingue «pagada, por liberar» de «ocupada sin comanda»). */
+  ultima_orden_estado?: string | null
 }
 
 /** Cómo se descuenta inventario al vender el producto */

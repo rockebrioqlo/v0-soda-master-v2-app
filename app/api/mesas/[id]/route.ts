@@ -44,6 +44,8 @@ export async function DELETE(
     }
     return Response.json({ success: true })
   } catch (error: any) {
+    const resp = respuestaDeError(error)
+    if (resp) return resp
     console.error('Delete mesa error:', error)
     const message = String(error?.message ?? '')
     if (message.includes('foreign key')) {

@@ -62,6 +62,23 @@ export const MesaPostSchema = z
 export const MesaPatchSchema = z.object({ id: uuid, ...MESA_CAMPOS }).strict()
 export const MesaPatchPorIdSchema = z.object({ ...MESA_CAMPOS }).strict()
 
+/**
+ * Sesión 32 (W5): fusionar 2 a 10 mesas (la principal es opcional y debe estar entre ellas; el servidor decide si no viene) y
+ * separar una fusión (por cualquiera de sus mesas). Quién actúa sale de la sesión.
+ */
+export const MesaFusionSchema = z
+  .object({
+    mesa_ids: z.array(uuid).min(2).max(10),
+    principal_id: uuid.optional(),
+  })
+  .strict()
+  .refine((d) => new Set(d.mesa_ids).size === d.mesa_ids.length, { message: 'mesa_ids repetidas', path: ['mesa_ids'] })
+  .refine((d) => !d.principal_id || d.mesa_ids.includes(d.principal_id), {
+    message: 'La mesa principal debe estar entre las fusionadas',
+    path: ['principal_id'],
+  })
+export const MesaSepararSchema = z.object({ mesa_id: uuid }).strict()
+
 /** Campos de una mesa que solo cambia el admin (salón solo cambia `estado`). */
 export const CAMPOS_MESA_SOLO_ADMIN = ['nombre', 'capacidad', 'area', 'numero'] as const
 

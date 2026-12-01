@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -22,7 +23,7 @@ import {
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { getEstadoMesaColor, getEstadoMesaLabel } from '@/lib/helpers'
-import { Plus, Users, Edit, Trash2, ShoppingCart, AlertTriangle, CheckCircle2 } from 'lucide-react'
+import { Plus, Users, Edit, Trash2, ShoppingCart, AlertTriangle, CheckCircle2, Link2, Unlink, Hand } from 'lucide-react'
 import { showToast } from '@/components/toast'
 import { Mesa, EstadoMesa } from '@/lib/types'
 
@@ -34,6 +35,8 @@ export function MesasPage() {
     updateOrden,
     crearMesaApi,
     eliminarMesaApi,
+    fusionarMesas,
+    separarMesas,
   } = useApp()
   const { mesas, comandas, usuarioActual } = state
 
@@ -54,6 +57,12 @@ export function MesasPage() {
   const [overrideMesa, setOverrideMesa] = useState<Mesa | null>(null)
   const [overrideMotivo, setOverrideMotivo] = useState('')
   const [overrideTrabajando, setOverrideTrabajando] = useState(false)
+
+  // Sesión 32 (W5): fusión de mesas (mesón). Salón (mesero, cajero y admin) fusiona y separa; el servidor decide la
+  // mesa principal y rechaza con 409 lo que no se puede (dos comandas, fusión con comanda activa).
+  const [showFusion, setShowFusion] = useState(false)
+  const [seleccionFusion, setSeleccionFusion] = useState<string[]>([])
+  const [fusionTrabajando, setFusionTrabajando] = useState(false)
 
   const getComandaActiva = (mesaId: string) => {
     return comandas.find(
@@ -136,7 +145,49 @@ export function MesasPage() {
     }
   }
 
-  const handleMesaClick = (mesa: Mesa) => {
+  const mesaPrincipalDe = (mesa: Mesa) =>
+    mesa.fusionada_con ? mesas.find((m) => m.id === mesa.fusionada_con) : undefined
+
+  const secundariasDe = (mesa: Mesa) => mesas.filter((m) => m.fusionada_con === mesa.id)
+
+  const handleOpenFusion = () => {
+    setSeleccionFusion([])
+    setShowFusion(true)
+  }
+
+  const toggleSeleccionFusion = (mesaId: string, marcada: boolean) => {
+    setSeleccionFusion((prev) => (marcada ? [...prev, mesaId] : prev.filter((id) => id !== mesaId)))
+  }
+
+  const mesasConComandaSeleccionadas = seleccionFusion.filter((id) => !!getComandaActiva(id)).length
+
+  const handleConfirmFusion = async () => {
+    if (fusionTrabajando || seleccionFusion.length < 2 || mesasConComandaSeleccionadas > 1) return
+    setFusionTrabajando(true)
+    try {
+      await fusionarMesas(seleccionFusion)
+      showToast('Mesas fusionadas', 'success')
+      setShowFusion(false)
+      setSeleccionFusion([])
+    } catch (error: any) {
+      showToast(error?.message || 'No se pudo fusionar las mesas', 'error')
+    } finally {
+      setFusionTrabajando(false)
+    }
+  }
+
+  const handleSeparar = async (mesa: Mesa) => {
+    try {
+      await separarMesas(mesa.id)
+      showToast('Fusión separada: las mesas quedaron libres', 'success')
+    } catch (error: any) {
+      showToast(error?.message || 'No se pudo separar la fusión', 'error')
+    }
+  }
+
+  const handleMesaClick = (mesaClic: Mesa) => {
+    // Una mesa secundaria de una fusión lleva al POS de la mesa principal (la comanda vive allí).
+    const mesa = mesaPrincipalDe(mesaClic) ?? mesaClic
     if (mesa.estado === 'ocupada') {
       const comanda = getComandaActiva(mesa.id)
       if (comanda) {
@@ -152,6 +203,13 @@ export function MesasPage() {
 
   const handleChangeEstado = async (mesa: Mesa, nuevoEstado: EstadoMesa) => {
     const comanda = getComandaActiva(mesa.id)
+
+    if (mesa.fusionada_con || mesa.fusion_principal) {
+      if (nuevoEstado !== 'ocupada') {
+        showToast('La mesa está fusionada: usa «Separar» para liberarla o reservarla.', 'error')
+      }
+      return
+    }
 
     if (mesa.estado === 'ocupada' && nuevoEstado === 'libre' && comanda) {
       if (esAdmin) {
@@ -211,12 +269,18 @@ export function MesasPage() {
         <h1 className="text-2xl font-bold text-foreground">Gestion de Mesas</h1>
         {/* Crear y borrar mesas es solo admin (el servidor responde 403 a
             otros roles desde la sesión 3), así que no se muestra a los demás. */}
-        {esAdmin && (
-          <Button onClick={handleOpenNew} className="bg-amber-500 text-zinc-900 hover:bg-amber-400">
-            <Plus className="mr-2 h-4 w-4" />
-            Nueva Mesa
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={handleOpenFusion}>
+            <Link2 className="mr-2 h-4 w-4" />
+            Fusionar mesas
           </Button>
-        )}
+          {esAdmin && (
+            <Button onClick={handleOpenNew} className="bg-amber-500 text-zinc-900 hover:bg-amber-400">
+              <Plus className="mr-2 h-4 w-4" />
+              Nueva Mesa
+            </Button>
+          )}
+        </div>
       </div>
 
         {/* Legend */}
@@ -242,14 +306,28 @@ export function MesasPage() {
             const ultimaComanda = getUltimaComanda(mesa.id)
             // Mesa ocupada SIN comanda activa: la última comanda quedó cerrada
             // (pagada o perro muerto) y la mesa espera liberación manual.
+            // Sesión 32 (W5): el servidor trae `ultima_orden_estado`; al recargar la pantalla las órdenes pagadas ya no están en
+            // memoria y la mesa 1 aparecía como una «Ocupada» cualquiera. Una mesa de una fusión no usa estas leyendas.
+            const enFusion = !!mesa.fusionada_con || !!mesa.fusion_principal
+            const ultimoEstado = ultimaComanda?.estado ?? mesa.ultima_orden_estado
             const pagadaEsperandoLiberar =
               mesa.estado === 'ocupada' &&
+              !enFusion &&
               !comandaActiva &&
-              ultimaComanda?.estado === 'pagado'
+              ultimoEstado === 'pagado'
             const perdidaEsperandoLiberar =
               mesa.estado === 'ocupada' &&
+              !enFusion &&
               !comandaActiva &&
-              ultimaComanda?.estado === 'perdida'
+              ultimoEstado === 'perdida'
+            const ocupadaSinComanda =
+              mesa.estado === 'ocupada' &&
+              !enFusion &&
+              !comandaActiva &&
+              !pagadaEsperandoLiberar &&
+              !perdidaEsperandoLiberar
+            const principalDeEsta = mesaPrincipalDe(mesa)
+            const secundarias = secundariasDe(mesa)
             return (
               <Card
                 key={mesa.id}
@@ -296,6 +374,27 @@ export function MesasPage() {
                     </div>
                   )}
 
+                  {principalDeEsta && (
+                    <div className="mt-2 flex items-center gap-2 text-sky-400">
+                      <Link2 className="h-4 w-4" />
+                      <span className="text-sm">Fusionada con {principalDeEsta.nombre}</span>
+                    </div>
+                  )}
+
+                  {secundarias.length > 0 && (
+                    <div className="mt-2 flex items-center gap-2 text-sky-400">
+                      <Link2 className="h-4 w-4" />
+                      <span className="text-sm">Mesón: {secundarias.map((m) => m.nombre).join(', ')}</span>
+                    </div>
+                  )}
+
+                  {ocupadaSinComanda && (
+                    <div className="mt-2 flex items-center gap-2 text-red-400">
+                      <Hand className="h-4 w-4" />
+                      <span className="text-sm">Ocupada sin comanda (marcada a mano)</span>
+                    </div>
+                  )}
+
                   {pagadaEsperandoLiberar && (
                     <div className="mt-2 flex items-center gap-2 text-blue-500">
                       <CheckCircle2 className="h-4 w-4" />
@@ -311,6 +410,18 @@ export function MesasPage() {
                   )}
 
                   <div className="relative z-10 mt-4 flex gap-2">
+                    {enFusion ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Separar la fusión de ${mesa.nombre}`}
+                        className="h-8 flex-1 text-xs"
+                        onClick={() => handleSeparar(mesa)}
+                      >
+                        <Unlink className="mr-1 h-3.5 w-3.5" />
+                        Separar
+                      </Button>
+                    ) : (
                     <Select
                       value={mesa.estado}
                       onValueChange={(value) => handleChangeEstado(mesa, value as EstadoMesa)}
@@ -324,6 +435,7 @@ export function MesasPage() {
                         <SelectItem value="reservada">Reservada</SelectItem>
                       </SelectContent>
                     </Select>
+                    )}
                     {esAdmin && (
                       <Button aria-label={`Editar ${mesa.nombre}`}
                         variant="ghost"
@@ -410,6 +522,69 @@ export function MesasPage() {
               </Button>
               <Button onClick={handleSave} className="bg-amber-500 text-zinc-900 hover:bg-amber-400">
                 {editingMesa ? 'Guardar' : 'Crear'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Sesión 32 (W5): fusionar mesas (mesón) */}
+        <Dialog
+          open={showFusion}
+          onOpenChange={(v) => {
+            if (!fusionTrabajando) setShowFusion(v)
+          }}
+        >
+          <DialogContent className="border-border bg-card sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-foreground">
+                <Link2 className="h-5 w-5 text-sky-400" />
+                Fusionar mesas
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3 py-2">
+              <p className="text-sm text-muted-foreground">
+                Marca 2 o más mesas para juntarlas en un mesón. La comanda va en una sola mesa (la que ya la tenga): no se
+                pueden fusionar mesas con comandas distintas.
+              </p>
+              <ul className="max-h-64 space-y-2 overflow-y-auto" aria-label="Mesas disponibles para fusionar">
+                {mesas
+                  .filter((m) => !m.fusionada_con && !m.fusion_principal)
+                  .map((m) => {
+                    const conComanda = !!getComandaActiva(m.id)
+                    return (
+                      <li key={m.id} className="flex items-center gap-3">
+                        <Checkbox
+                          id={`fusion-${m.id}`}
+                          checked={seleccionFusion.includes(m.id)}
+                          onCheckedChange={(v) => toggleSeleccionFusion(m.id, v === true)}
+                          disabled={fusionTrabajando}
+                        />
+                        <label htmlFor={`fusion-${m.id}`} className="flex flex-1 items-center justify-between text-sm text-foreground">
+                          <span>{m.nombre}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {conComanda ? 'Con comanda' : getEstadoMesaLabel(m.estado)}
+                          </span>
+                        </label>
+                      </li>
+                    )
+                  })}
+              </ul>
+              {mesasConComandaSeleccionadas > 1 && (
+                <p role="alert" className="text-sm text-red-400">
+                  Más de una de las mesas marcadas tiene comanda abierta. Cobra o cancela hasta que quede una sola.
+                </p>
+              )}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setShowFusion(false)} disabled={fusionTrabajando}>
+                Cancelar
+              </Button>
+              <Button
+                onClick={handleConfirmFusion}
+                disabled={fusionTrabajando || seleccionFusion.length < 2 || mesasConComandaSeleccionadas > 1}
+                className="bg-amber-500 text-zinc-900 hover:bg-amber-400"
+              >
+                {fusionTrabajando ? 'Fusionando…' : seleccionFusion.length >= 2 ? `Fusionar ${seleccionFusion.length} mesas` : 'Fusionar'}
               </Button>
             </DialogFooter>
           </DialogContent>

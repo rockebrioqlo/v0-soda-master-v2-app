@@ -84,6 +84,9 @@ export const REGLAS: readonly Regla[] = [
   { ruta: r('ordenes/enviar'), metodos: ['POST'], acceso: SALON }, // orden + ítems en una transacción (sesión 8)
   { ruta: r('items-orden'), metodos: ['POST', 'DELETE'], acceso: SALON },
   { ruta: r('mesas'), metodos: ['PATCH'], acceso: SALON },
+  // Sesión 32 (W5): fusionar y separar mesas, para todo el salón (I5 de Pedro sin entregar; el permiso se cambia aquí).
+  { ruta: r('mesas/fusion'), metodos: ['POST'], acceso: SALON },
+  { ruta: r('mesas/fusion/separar'), metodos: ['POST'], acceso: SALON },
   { ruta: r('cuentas-persona'), metodos: ['POST', 'PATCH', 'DELETE'], acceso: SALON },
   { ruta: r('cuentas-persona/asignaciones'), metodos: ['POST'], acceso: SALON },
   { ruta: r('descuentos'), metodos: ['POST'], acceso: SALON },

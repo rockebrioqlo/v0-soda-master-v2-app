@@ -226,6 +226,9 @@ interface AppContextType {
   eliminarItemOrden: (id: string) => Promise<{ orden_cerrada: boolean }>
   recargarOrdenes: () => Promise<void>
   recargarMesas: () => Promise<void>
+  /** Sesión 32 (W5): fusiona mesas (mesón) y separa una fusión; el servidor decide la principal y valida la comanda. */
+  fusionarMesas: (ids: string[], principalId?: string) => Promise<void>
+  separarMesas: (mesaId: string) => Promise<void>
   crearUsuarioApi: (payload: any) => Promise<any>
   actualizarUsuarioApi: (id: string, updates: any) => Promise<any>
   eliminarUsuarioApi: (id: string) => Promise<boolean>
@@ -855,6 +858,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       console.error('Error loading mesas:', error)
     }
   }, [])
+
+  // Sesión 32 (W5): el servidor devuelve las mesas de la fusión ya cambiadas (estado, principal y última orden).
+  const aplicarMesasDeFusion = useCallback((mesas: any[]) => {
+    for (const m of mesas) {
+      dispatch({
+        type: 'UPDATE_MESA',
+        payload: {
+          ...m,
+          nombre: m.nombre || `Mesa ${m.numero || m.id}`,
+          estado: m.estado === 'disponible' ? 'libre' : (m.estado || 'libre'),
+        },
+      })
+    }
+  }, [])
+
+  const fusionarMesas = useCallback(async (ids: string[], principalId?: string) => {
+    const res = await fetch('/api/mesas/fusion', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mesa_ids: ids, ...(principalId ? { principal_id: principalId } : {}) }),
+    })
+    if (!res.ok) throw await errorDeRespuesta(res, 'No se pudo fusionar las mesas')
+    aplicarMesasDeFusion(await res.json())
+  }, [aplicarMesasDeFusion])
+
+  const separarMesas = useCallback(async (mesaId: string) => {
+    const res = await fetch('/api/mesas/fusion/separar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mesa_id: mesaId }),
+    })
+    if (!res.ok) throw await errorDeRespuesta(res, 'No se pudo separar la fusión')
+    aplicarMesasDeFusion(await res.json())
+  }, [aplicarMesasDeFusion])
 
   // Falla con `ErrorApi` (mensaje real, estado y código del servidor): quien
   // llama decide el aviso (el POS muestra uno accionable si falta el permiso).
@@ -1601,6 +1638,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       eliminarItemOrden,
       recargarOrdenes,
       recargarMesas,
+      fusionarMesas,
+      separarMesas,
       crearUsuarioApi,
       actualizarUsuarioApi,
       eliminarUsuarioApi,

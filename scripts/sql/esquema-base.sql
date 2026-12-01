@@ -98,7 +98,8 @@ CREATE TABLE soda_master.modificadores (
   CONSTRAINT modificadores_producto_id_fkey FOREIGN KEY (producto_id) REFERENCES soda_master.productos(id)
 );
 
--- [base] + nombre y mesas_nombre_efectivo_uk [ensureMesasSchema]. El estado 'limpiando' no lo usa el código (F65).
+-- [base] + nombre y mesas_nombre_efectivo_uk [ensureMesasSchema] + fusionada_con, su FK y su CHECK (sesión 32, W5) [ensureMesasSchema].
+-- El estado 'limpiando' no lo usa el código (F65).
 CREATE TABLE soda_master.mesas (
   id UUID NOT NULL DEFAULT gen_random_uuid(),
   numero INTEGER NOT NULL,
@@ -108,9 +109,12 @@ CREATE TABLE soda_master.mesas (
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
   nombre VARCHAR(60),
+  fusionada_con UUID,
   CONSTRAINT mesas_pkey PRIMARY KEY (id),
   CONSTRAINT mesas_numero_key UNIQUE (numero),
-  CONSTRAINT mesas_estado_check CHECK (estado IN ('disponible', 'ocupada', 'reservada', 'limpiando'))
+  CONSTRAINT mesas_estado_check CHECK (estado IN ('disponible', 'ocupada', 'reservada', 'limpiando')),
+  CONSTRAINT mesas_fusionada_con_fkey FOREIGN KEY (fusionada_con) REFERENCES soda_master.mesas(id),
+  CONSTRAINT mesas_fusion_no_propia_check CHECK (fusionada_con IS NULL OR fusionada_con <> id)
 );
 CREATE UNIQUE INDEX mesas_nombre_efectivo_uk
   ON soda_master.mesas ((lower(btrim(COALESCE(nombre, 'Mesa ' || numero::text)))));

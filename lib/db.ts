@@ -510,6 +510,29 @@ const ERRORES_TX_ORDEN: Record<string, { status: number; mensaje: string }> = {
     mensaje: 'La mesa tiene una comanda activa sin cerrar: cóbrala o cancélala antes de liberar la mesa.',
   },
   NOMBRE_RESERVADO: { status: 400, mensaje: MENSAJE_NOMBRE_RESERVADO },
+  // Sesión 32 (W5): fusión de mesas.
+  MESA_YA_FUSIONADA: { status: 409, mensaje: 'Una de las mesas ya está fusionada: sepárala antes de fusionarla con otras.' },
+  FUSION_COMANDAS_DISTINTAS: {
+    status: 409,
+    mensaje: 'Más de una de las mesas tiene una comanda abierta. Cobra o cancela las comandas hasta que quede una sola (o ninguna) y vuelve a fusionar.',
+  },
+  FUSION_PRINCIPAL_INVALIDA: {
+    status: 409,
+    mensaje: 'La comanda abierta está en otra mesa: esa debe ser la principal de la fusión.',
+  },
+  FUSION_CON_COMANDA: {
+    status: 409,
+    mensaje: 'La fusión tiene una comanda activa sin cerrar: cóbrala o cancélala antes de separar las mesas.',
+  },
+  MESA_SIN_FUSION: { status: 409, mensaje: 'La mesa no está fusionada con otra.' },
+  FUSION_CAMBIO: {
+    status: 409,
+    mensaje: 'La fusión cambió mientras la separabas (otra persona la modificó). Se recargó la pantalla: revisa e intenta de nuevo.',
+  },
+  MESA_FUSIONADA: {
+    status: 409,
+    mensaje: 'La mesa está fusionada con otra: separa la fusión desde Mesas antes de liberarla, reservarla, borrarla o abrirle una comanda; las comandas van en la mesa principal.',
+  },
   COMANDA_ACTIVA: { status: 409, mensaje: 'Ya existe una comanda activa para esta mesa' },
   STOCK_INSUFICIENTE: { status: 409, mensaje: 'Stock insuficiente para enviar la comanda.' },
   ORDEN_MODIFICADA: {
@@ -1307,6 +1330,28 @@ function ensureMesasSchema(): Promise<void> {
           if (otra.length === 0) throw err
         }
       }
+      // Sesión 32 (W5): fusión de mesas. `fusionada_con` apunta a la mesa principal (NULL en una mesa suelta y en la
+      // principal); la principal es la que tiene mesas que apuntan a ella. El FK impide borrar una principal con
+      // secundarias y el CHECK impide que una mesa se fusione consigo misma.
+      const colFusion = (await sql`
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'soda_master' AND table_name = 'mesas' AND column_name = 'fusionada_con'
+      `) as any[]
+      if (colFusion.length === 0) {
+        await sql`ALTER TABLE soda_master.mesas ADD COLUMN IF NOT EXISTS fusionada_con UUID NULL`
+        await sql`
+          DO $$ BEGIN
+            ALTER TABLE soda_master.mesas
+              ADD CONSTRAINT mesas_fusionada_con_fkey FOREIGN KEY (fusionada_con) REFERENCES soda_master.mesas(id);
+          EXCEPTION WHEN duplicate_object THEN NULL; END $$
+        `
+        await sql`
+          DO $$ BEGIN
+            ALTER TABLE soda_master.mesas
+              ADD CONSTRAINT mesas_fusion_no_propia_check CHECK (fusionada_con IS NULL OR fusionada_con <> id);
+          EXCEPTION WHEN duplicate_object THEN NULL; END $$
+        `
+      }
     })().catch((err) => {
       _mesasSchemaReady = null
       throw err
@@ -1341,6 +1386,10 @@ function sentenciasAperturaOrden(
   return [
     // Un lock real (dentro de la transacción) serializa las aperturas de una misma mesa (y sus cambios de estado, F56).
     sentenciaLockMesa(sql, M),
+    // Sesión 32 (W5): una mesa secundaria de una fusión no abre comanda propia (va en la principal).
+    sql`SELECT soda_master.assert_cobro(
+          NOT EXISTS (SELECT 1 FROM soda_master.mesas WHERE id = ${M}::uuid AND fusionada_con IS NOT NULL),
+          'MESA_FUSIONADA')`,
     // Limpieza de comandas vacías abandonadas: solo las de más de 2 minutos. Una orden recién
     // creada por otra request (sin ítems todavía) NUNCA se borra aquí.
     sql`
@@ -2766,10 +2815,14 @@ export const db = {
     await ensureMesasSchema()
     const sql = getSql()
     const result = await sql`
-      SELECT id, numero, area, capacidad, estado, created_at, updated_at,
-             COALESCE(nombre, 'Mesa ' || numero::text) AS nombre
-      FROM soda_master.mesas
-      ORDER BY numero
+      SELECT m.id, m.numero, m.area, m.capacidad, m.estado, m.created_at, m.updated_at,
+             COALESCE(m.nombre, 'Mesa ' || m.numero::text) AS nombre,
+             m.fusionada_con,
+             EXISTS (SELECT 1 FROM soda_master.mesas h WHERE h.fusionada_con = m.id) AS fusion_principal,
+             (SELECT o.estado FROM soda_master.ordenes o WHERE o.mesa_id = m.id
+               ORDER BY o.created_at DESC LIMIT 1) AS ultima_orden_estado
+      FROM soda_master.mesas m
+      ORDER BY m.numero
     `
     return result.map(mapMesa)
   },
@@ -2778,10 +2831,14 @@ export const db = {
     await ensureMesasSchema()
     const sql = getSql()
     const result = await sql`
-      SELECT id, numero, area, capacidad, estado, created_at, updated_at,
-             COALESCE(nombre, 'Mesa ' || numero::text) AS nombre
-      FROM soda_master.mesas
-      WHERE id = ${id}
+      SELECT m.id, m.numero, m.area, m.capacidad, m.estado, m.created_at, m.updated_at,
+             COALESCE(m.nombre, 'Mesa ' || m.numero::text) AS nombre,
+             m.fusionada_con,
+             EXISTS (SELECT 1 FROM soda_master.mesas h WHERE h.fusionada_con = m.id) AS fusion_principal,
+             (SELECT o.estado FROM soda_master.ordenes o WHERE o.mesa_id = m.id
+               ORDER BY o.created_at DESC LIMIT 1) AS ultima_orden_estado
+      FROM soda_master.mesas m
+      WHERE m.id = ${id}
     `
     return result[0] ? mapMesa(result[0]) : null
   },
@@ -2817,6 +2874,13 @@ export const db = {
                   AND o.estado NOT IN ('pagado', 'cancelado', 'perdida')
                   AND EXISTS (SELECT 1 FROM soda_master.items_orden i WHERE i.orden_id = o.id)),
               'MESA_CON_COMANDA')`,
+        // Sesión 32 (W5): una mesa de una fusión (principal o secundaria) solo puede quedar «ocupada»: para liberarla o
+        // reservarla se separa la fusión (que a su vez exige que no haya comanda activa).
+        sql`SELECT soda_master.assert_cobro(
+              ${dbEstado}::text IS NULL OR ${dbEstado}::text = 'ocupada' OR NOT (
+                EXISTS (SELECT 1 FROM soda_master.mesas WHERE id = ${id}::uuid AND fusionada_con IS NOT NULL)
+                OR EXISTS (SELECT 1 FROM soda_master.mesas WHERE fusionada_con = ${id}::uuid)),
+              'MESA_FUSIONADA')`,
         sql`SELECT soda_master.assert_cobro(
               ${reservado}::int IS NULL
               OR ${reservado}::int = COALESCE(${updates.numero ?? null}::int, (SELECT numero FROM soda_master.mesas WHERE id = ${id}::uuid)),
@@ -2832,8 +2896,16 @@ export const db = {
                             ELSE ${nombre}::text END,
               updated_at = CURRENT_TIMESTAMP
           WHERE id = ${id}::uuid
-          RETURNING id, numero, area, capacidad, estado, created_at, updated_at,
-                    COALESCE(nombre, 'Mesa ' || numero::text) AS nombre
+        `,
+        sql`
+          SELECT m.id, m.numero, m.area, m.capacidad, m.estado, m.created_at, m.updated_at,
+                 COALESCE(m.nombre, 'Mesa ' || m.numero::text) AS nombre,
+                 m.fusionada_con,
+                 EXISTS (SELECT 1 FROM soda_master.mesas h WHERE h.fusionada_con = m.id) AS fusion_principal,
+                 (SELECT o.estado FROM soda_master.ordenes o WHERE o.mesa_id = m.id
+                   ORDER BY o.created_at DESC LIMIT 1) AS ultima_orden_estado
+          FROM soda_master.mesas m
+          WHERE m.id = ${id}::uuid
         `,
       ])) as any[][]
     } catch (err) {
@@ -2904,8 +2976,183 @@ export const db = {
     }
   },
 
-  async eliminarMesa(id: string) {
+  /**
+   * Sesión 32 (W5): fusiona 2 a 10 mesas (mesón). UNA transacción bajo el lock advisory de cada mesa, tomados en orden de id
+   * (dos fusiones cruzadas no se bloquean entre sí; el envío y `actualizarMesa` toman un solo lock de la misma clave).
+   *  - 404 si falta una mesa; 409 `MESA_YA_FUSIONADA` si alguna ya está en una fusión.
+   *  - La comanda queda en la mesa principal: a lo más UNA de las mesas puede tener una orden activa (con o sin ítems; las
+   *    vacías de más de 2 minutos se limpian, como en la apertura) y esa es la principal; con dos → 409
+   *    `FUSION_COMANDAS_DISTINTAS` (no se decide sola); si `principal_id` apunta a otra mesa → 409 `FUSION_PRINCIPAL_INVALIDA`.
+   *    Sin comanda, manda `principal_id` o, si no viene, la de menor número.
+   *  - Todas las mesas quedan «ocupada»; las secundarias apuntan a la principal (`fusionada_con`). Auditoría `fusion_mesas`
+   *    (números de mesa, nunca datos de personas) en la misma transacción.
+   */
+  async fusionarMesas(input: {
+    mesa_ids: string[]
+    principal_id?: string | null
+    usuario: { id: string; nombre: string; rol?: string | null }
+  }): Promise<Mesa[]> {
+    await ensureMesasSchema()
+    await ensurePagoSchema()
+    await ensureAuditoriaAdminTable()
     const sql = getSql()
+    const ids = [...new Set(input.mesa_ids.map((i) => i.toLowerCase()))].sort()
+    const n = ids.length
+    const pedido = input.principal_id ? input.principal_id.toLowerCase() : null
+    let resultados: any[][]
+    try {
+      resultados = (await sql.transaction([
+        ...ids.map((id) => sentenciaLockMesa(sql, id)),
+        sql`SELECT soda_master.assert_cobro(
+              (SELECT COUNT(*) FROM soda_master.mesas WHERE id = ANY(${ids}::uuid[])) = ${n}::int, 'MESA_NO_ENCONTRADA')`,
+        sql`SELECT soda_master.assert_cobro(
+              NOT EXISTS (SELECT 1 FROM soda_master.mesas
+                           WHERE (id = ANY(${ids}::uuid[]) AND fusionada_con IS NOT NULL)
+                              OR fusionada_con = ANY(${ids}::uuid[])),
+              'MESA_YA_FUSIONADA')`,
+        sql`
+          WITH huerfanas AS (
+            SELECT o.id FROM soda_master.ordenes o
+            WHERE o.mesa_id = ANY(${ids}::uuid[])
+              AND o.estado NOT IN ('pagado', 'cancelado', 'perdida')
+              AND o.created_at < now() - interval '2 minutes'
+              AND NOT EXISTS (SELECT 1 FROM soda_master.items_orden i WHERE i.orden_id = o.id)
+          ),
+          d AS (DELETE FROM soda_master.descuentos WHERE orden_id IN (SELECT id FROM huerfanas))
+          DELETE FROM soda_master.ordenes WHERE id IN (SELECT id FROM huerfanas)`,
+        sql`SELECT soda_master.assert_cobro(
+              (SELECT COUNT(DISTINCT o.mesa_id) FROM soda_master.ordenes o
+                WHERE o.mesa_id = ANY(${ids}::uuid[]) AND o.estado NOT IN ('pagado', 'cancelado', 'perdida')) <= 1,
+              'FUSION_COMANDAS_DISTINTAS')`,
+        sql`SELECT soda_master.assert_cobro(
+              ${pedido}::uuid IS NULL OR NOT EXISTS (
+                SELECT 1 FROM soda_master.ordenes o
+                WHERE o.mesa_id = ANY(${ids}::uuid[]) AND o.estado NOT IN ('pagado', 'cancelado', 'perdida')
+                  AND o.mesa_id <> ${pedido}::uuid),
+              'FUSION_PRINCIPAL_INVALIDA')`,
+        sql`
+          WITH p AS (
+            SELECT COALESCE(
+              (SELECT o.mesa_id FROM soda_master.ordenes o
+                WHERE o.mesa_id = ANY(${ids}::uuid[]) AND o.estado NOT IN ('pagado', 'cancelado', 'perdida') LIMIT 1),
+              ${pedido}::uuid,
+              (SELECT id FROM soda_master.mesas WHERE id = ANY(${ids}::uuid[]) ORDER BY numero LIMIT 1)
+            ) AS id
+          )
+          UPDATE soda_master.mesas m
+          SET estado = 'ocupada',
+              fusionada_con = CASE WHEN m.id = (SELECT id FROM p) THEN NULL ELSE (SELECT id FROM p) END,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE m.id = ANY(${ids}::uuid[])`,
+        sql`
+          INSERT INTO soda_master.auditoria_admin
+            (usuario_id, usuario_nombre, usuario_rol, accion, entidad, entidad_id, detalles)
+          SELECT ${input.usuario.id}::uuid, ${input.usuario.nombre}, ${input.usuario.rol ?? null},
+                 'fusion_mesas', 'mesa', pr.id,
+                 jsonb_build_object(
+                   'mesas', (SELECT jsonb_agg(numero ORDER BY numero) FROM soda_master.mesas WHERE id = ANY(${ids}::uuid[])),
+                   'principal', pr.numero)
+          FROM (SELECT id, numero FROM soda_master.mesas
+                 WHERE id = ANY(${ids}::uuid[]) AND fusionada_con IS NULL) pr`,
+        sql`
+          SELECT m.id, m.numero, m.area, m.capacidad, m.estado, m.created_at, m.updated_at,
+                 COALESCE(m.nombre, 'Mesa ' || m.numero::text) AS nombre,
+                 m.fusionada_con,
+                 EXISTS (SELECT 1 FROM soda_master.mesas h WHERE h.fusionada_con = m.id) AS fusion_principal,
+                 (SELECT o.estado FROM soda_master.ordenes o WHERE o.mesa_id = m.id
+                   ORDER BY o.created_at DESC LIMIT 1) AS ultima_orden_estado
+          FROM soda_master.mesas m
+          WHERE m.id = ANY(${ids}::uuid[])
+          ORDER BY m.numero`,
+      ])) as any[][]
+    } catch (err) {
+      return errorDeMesa(err)
+    }
+    return resultados[resultados.length - 1].map(mapMesa)
+  },
+
+  /**
+   * Sesión 32 (W5): separa la fusión de la que forma parte `mesa_id` (la principal o cualquier secundaria). Mismo orden de
+   * locks que la fusión. 409 `MESA_SIN_FUSION` si la mesa no está fusionada; 409 `FUSION_CON_COMANDA` si alguna mesa tiene
+   * una comanda activa CON ítems (misma regla que F56; no se libera nada con una comanda sin cerrar); 409 `FUSION_CAMBIO`
+   * si otra persona cambió la fusión entre la lectura y los locks. Todas las mesas quedan libres. Auditoría `separar_mesas`.
+   */
+  async separarMesas(input: {
+    mesa_id: string
+    usuario: { id: string; nombre: string; rol?: string | null }
+  }): Promise<Mesa[]> {
+    await ensureMesasSchema()
+    await ensurePagoSchema()
+    await ensureAuditoriaAdminTable()
+    const sql = getSql()
+    const base = (await sql`
+      SELECT id, fusionada_con FROM soda_master.mesas WHERE id = ${input.mesa_id}::uuid
+    `) as any[]
+    if (base.length === 0) throw new ErrorOrden('MESA_NO_ENCONTRADA', 404, 'La mesa no existe.')
+    const P = String(base[0].fusionada_con ?? base[0].id).toLowerCase()
+    const grupo = (await sql`
+      SELECT id FROM soda_master.mesas WHERE id = ${P}::uuid OR fusionada_con = ${P}::uuid
+    `) as any[]
+    if (grupo.length < 2) throw new ErrorOrden('MESA_SIN_FUSION', 409, ERRORES_TX_ORDEN.MESA_SIN_FUSION.mensaje)
+    const ids = grupo.map((g) => String(g.id).toLowerCase()).sort()
+    const n = ids.length
+    let resultados: any[][]
+    try {
+      resultados = (await sql.transaction([
+        ...ids.map((id) => sentenciaLockMesa(sql, id)),
+        sql`SELECT soda_master.assert_cobro(
+              (SELECT COUNT(*) FROM soda_master.mesas
+                WHERE id = ANY(${ids}::uuid[]) AND (id = ${P}::uuid OR fusionada_con = ${P}::uuid)) = ${n}::int
+              AND NOT EXISTS (SELECT 1 FROM soda_master.mesas WHERE fusionada_con = ${P}::uuid AND id <> ALL(${ids}::uuid[]))
+              AND (SELECT fusionada_con FROM soda_master.mesas WHERE id = ${P}::uuid) IS NULL,
+              'FUSION_CAMBIO')`,
+        sql`SELECT soda_master.assert_cobro(
+              NOT EXISTS (
+                SELECT 1 FROM soda_master.ordenes o
+                WHERE o.mesa_id = ANY(${ids}::uuid[])
+                  AND o.estado NOT IN ('pagado', 'cancelado', 'perdida')
+                  AND EXISTS (SELECT 1 FROM soda_master.items_orden i WHERE i.orden_id = o.id)),
+              'FUSION_CON_COMANDA')`,
+        sql`
+          INSERT INTO soda_master.auditoria_admin
+            (usuario_id, usuario_nombre, usuario_rol, accion, entidad, entidad_id, detalles)
+          SELECT ${input.usuario.id}::uuid, ${input.usuario.nombre}, ${input.usuario.rol ?? null},
+                 'separar_mesas', 'mesa', pr.id,
+                 jsonb_build_object(
+                   'mesas', (SELECT jsonb_agg(numero ORDER BY numero) FROM soda_master.mesas WHERE id = ANY(${ids}::uuid[])),
+                   'principal', pr.numero)
+          FROM (SELECT id, numero FROM soda_master.mesas WHERE id = ${P}::uuid) pr`,
+        sql`
+          UPDATE soda_master.mesas
+          SET fusionada_con = NULL, estado = 'disponible', updated_at = CURRENT_TIMESTAMP
+          WHERE id = ANY(${ids}::uuid[])`,
+        sql`
+          SELECT m.id, m.numero, m.area, m.capacidad, m.estado, m.created_at, m.updated_at,
+                 COALESCE(m.nombre, 'Mesa ' || m.numero::text) AS nombre,
+                 m.fusionada_con,
+                 EXISTS (SELECT 1 FROM soda_master.mesas h WHERE h.fusionada_con = m.id) AS fusion_principal,
+                 (SELECT o.estado FROM soda_master.ordenes o WHERE o.mesa_id = m.id
+                   ORDER BY o.created_at DESC LIMIT 1) AS ultima_orden_estado
+          FROM soda_master.mesas m
+          WHERE m.id = ANY(${ids}::uuid[])
+          ORDER BY m.numero`,
+      ])) as any[][]
+    } catch (err) {
+      return errorDeMesa(err)
+    }
+    return resultados[resultados.length - 1].map(mapMesa)
+  },
+
+  async eliminarMesa(id: string) {
+    await ensureMesasSchema()
+    const sql = getSql()
+    // Sesión 32 (W5): una mesa de una fusión no se borra (el FK ya lo impide para la principal; aquí con un mensaje claro).
+    const enFusion = (await sql`
+      SELECT 1 FROM soda_master.mesas m
+      WHERE m.id = ${id}::uuid
+        AND (m.fusionada_con IS NOT NULL OR EXISTS (SELECT 1 FROM soda_master.mesas h WHERE h.fusionada_con = m.id))
+    `) as any[]
+    if (enFusion.length > 0) throw new ErrorOrden('MESA_FUSIONADA', 409, ERRORES_TX_ORDEN.MESA_FUSIONADA.mensaje)
     const result = await sql`
       DELETE FROM soda_master.mesas
       WHERE id = ${id}
@@ -3208,6 +3455,7 @@ export const db = {
     notas?: string | null
   }) {
     await ensureOrdenesAtomicasSchema()
+    await ensureMesasSchema() // sesión 32 (W5): la apertura consulta `mesas.fusionada_con`
     const sql = getSql()
     const estadoInicial = orden.estado === 'pendiente' ? 'pendiente' : 'en_cocina'
     await this.validarAperturaMesa(orden.mesa_id, orden.usuario_id)
@@ -3818,6 +4066,7 @@ export const db = {
   }): Promise<{ orden: Orden; items: ItemOrden[] }> {
     await ensureRecetasTables()
     await ensureOrdenesAtomicasSchema()
+    await ensureMesasSchema() // sesión 32 (W5): la apertura consulta `mesas.fusionada_con`
     await ensureEstadoOrdenFuncion()
     const sql = getSql()
     if (Boolean(input.mesa_id) === Boolean(input.orden_id)) {
