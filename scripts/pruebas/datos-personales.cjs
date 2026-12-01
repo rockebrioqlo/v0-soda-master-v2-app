@@ -135,7 +135,7 @@ exports.correr = async function (ctx) {
 
   // estáticas: login, vistas básicas, Analytics
   const login = leer('app', 'api', 'auth', 'login', 'route.ts')
-  check('el login corre la purga DESPUÉS de responder (after) y solo tras un ingreso correcto', /after\(\(\) => db\.purgarVencidos\(\)\)/.test(login) && login.indexOf('after(') > login.indexOf('crearSesion(usuario.id)') && login.indexOf('after(') < login.lastIndexOf('return Response.json(usuario'))
+  check('el login corre la purga DESPUÉS de responder (after) y solo tras un ingreso correcto', /after\(\(\) => db\.purgarVencidos\(\)\)/.test(login) && login.indexOf('after(') > login.indexOf('crearSesion(usuario.id)') && login.indexOf('after(') < login.lastIndexOf('return Response.json({ ...usuario'))
   const lim = leer('lib', 'intentos-login.ts')
   check('la purga no va en iniciarIntento (lo comparten verificar-pin y el cambio de PIN)', !/purgar/i.test(lim))
   check('Gastos, Compras y Activos piden la vista básica (solo el nombre)', /api\/proveedores\?vista=basica/.test(leer('components', 'gastos-tab.tsx')) && /api\/empleados\?vista=basica/.test(leer('components', 'gastos-tab.tsx')) && /api\/proveedores\?vista=basica/.test(leer('components', 'compras-tab.tsx')) && /api\/proveedores\?vista=basica/.test(leer('components', 'activos-tab.tsx')))

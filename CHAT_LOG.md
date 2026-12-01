@@ -765,3 +765,15 @@
 - Errores que tuve en el camino: Node con type stripping no resuelve importaciones sin extensión, así que el catálogo quedó dentro de `lib/permisos-api.ts` y `lib/usuario-map.ts` normaliza sin importarlo. `pnpm build` modifica `next-env.d.ts` (se restauró).
 - Cosas que vi y no toqué: F78 (pendiente) y F80 (por decidir).
 - Pendiente / siguiente sesión: el permiso definitivo de fusionar (I5, sección 7 del ROADMAP; se cambia en `PERMISOS_POR_ROL`), asignar ventas de Wibo a una mesa (W4), W1 cuando lleguen las respuestas de Wibo, F78 y F80. No se generó el prompt de la sesión siguiente.
+
+## Regresión completa tras las sesiones 25 a 33 | 01-12-2026 | sesión 34
+
+- Modelo usado: Sonnet 5.5.
+- Qué se pidió: la regresión completa tras W2, W3, W6, W6b, F79, F77/F74, W5 y permisos por usuario, en diagnóstico; el arreglo de lo que fallara, solo con confirmación.
+- Qué se hizo (archivos tocados): `pnpm build`, `rutas.cjs`, `accesibilidad.cjs`, `prueba:esquema`, `prueba:humo` y `prueba:completa` entera con el servidor de producción en el puerto 3011; navegador completo con el admin de acceso rápido. Corregidas dos pruebas desactualizadas: `scripts/pruebas/enviar-cobrar.cjs` (error de sintaxis en una línea, los 58 casos de W6 no corrían) y `scripts/pruebas/datos-personales.cjs` (buscaba el `return` anterior del login). Documentos: `ROADMAP.md`, `ESTADO_MODULOS.md` y este.
+- Decisiones tomadas y por qué: (1) arreglar solo las pruebas, con la confirmación del usuario; el producto no tenía fallas. (2) Navegador con el admin, que ninguna prueba usaba en ese momento (una sola sesión por usuario). (3) Los datos creados en el navegador (cobros, comandas, caja) se dejaron como los dejan las pruebas; las mesas usadas se liberaron.
+- Verificación: build sin errores; `rutas.cjs` 117 handlers; `accesibilidad.cjs` 240 PASS; `prueba:esquema` 21 PASS; `prueba:humo` 14 PASS; `prueba:completa` 1734 PASS y 2 FAIL (48,5 min, 18 módulos); `cobro` y `datos-personales` repetidos: 409 PASS, 0 FAIL (681 s). Comparado con la sesión 24 (1417 PASS, 17 módulos, 37 min): 317 PASS más; nuevos `mesas-fusion`, `permisos` y `robustez`; sin fallas intermitentes.
+- Datos que dejó: entradas de `auditoria_admin` de las pruebas y del navegador (solo adición); caja cerrada con diferencia 0; sin cobros sin caja pendientes; solo la orden de la mesa 4 activa; Mesero con «Restablecer según rol» y su permiso temporal revocado; sin usuarios temporales activos ni permisos personalizados; sin esquemas `prueba_*`; puertos 3000 y 3011 a 3015 libres.
+- Errores que tuve en el camino: los clics por coordenadas en el panel del navegador a veces caían sobre diálogos que aún se cerraban, y la captura iba un paso atrás; se resolvió esperando y leyendo el estado de la página.
+- Cosas que vi y no toqué: F70, F71 y F60 siguen igual; la mesa 1 ya estaba ocupada y pagada antes de empezar.
+- Pendiente / siguiente sesión: I5 (permiso definitivo de fusionar), W4 y W1 cuando lleguen las respuestas de Wibo, F78 y F80. No se generó el prompt de la sesión siguiente.
